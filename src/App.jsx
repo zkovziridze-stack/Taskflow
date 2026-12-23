@@ -1305,3 +1305,680 @@ function TaskModal({ task, tk, categories, allTasks, projects, onClose, onSave, 
                 </div>
               ))}
             </div>
+            <label className="text-xs px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px dashed ${tk.border}` }}>
+              <Paperclip size={13} /> Attach file
+              <input type="file" multiple className="hidden" onChange={(e) => handleAttach(e.target.files)} />
+            </label>
+          </div>
+
+          {form.timeSpent > 0 && <div className="text-xs flex items-center gap-1.5" style={{ color: tk.textFaint }}><Timer size={12} /> {form.timeSpent} min tracked</div>}
+        </div>
+
+        <div className="sticky bottom-0 flex gap-2 px-5 py-4" style={{ background: tk.surface, borderTop: `1px solid ${tk.border}` }}>
+          <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-medium" style={{ background: tk.surfaceAlt, color: tk.text }}>Cancel</button>
+          <button onClick={() => onSave(form)} disabled={!form.title.trim()} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-40" style={{ background: accent }}>
+            {isNew ? "Create task" : "Save changes"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Filter sidebar (vertical, left)                                         */
+/* ---------------------------------------------------------------------- */
+
+function FilterSidebar({ tk, open, onClose, filters, setFilters, categories, allTags, accent }) {
+  if (!open) return null;
+  const Section = ({ title, options, value, onPick }) => (
+    <div className="mb-5">
+      <div className="text-[11px] font-semibold uppercase tracking-wide mb-2" style={{ color: tk.textFaint }}>{title}</div>
+      <div className="space-y-1">
+        <button onClick={() => onPick("")} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg" style={{ background: value === "" ? tk.surfaceAlt : "transparent", color: value === "" ? tk.text : tk.textMuted, fontWeight: value === "" ? 600 : 400 }}>All</button>
+        {options.map((o) => (
+          <button key={o.key || o} onClick={() => onPick(o.key || o)} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg flex items-center gap-2"
+            style={{ background: value === (o.key || o) ? tk.surfaceAlt : "transparent", color: value === (o.key || o) ? tk.text : tk.textMuted, fontWeight: value === (o.key || o) ? 600 : 400 }}>
+            {o.color && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: o.color }} />}
+            <span className="truncate">{o.label || o.name || o}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+  const MultiSection = ({ title, options, values, onToggle, onClearSection }) => (
+    <div className="mb-5">
+      <div className="flex items-center justify-between mb-2">
+        <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tk.textFaint }}>{title} <span style={{ color: tk.textFaint, fontWeight: 400 }}>(pick several)</span></div>
+        {values.length > 0 && <button onClick={onClearSection} className="text-[11px]" style={{ color: accent }}>Clear</button>}
+      </div>
+      <div className="space-y-1">
+        {options.map((o) => {
+          const key = o.key || o.name || o;
+          const checked = values.includes(key);
+          return (
+            <button key={key} onClick={() => onToggle(key)} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg flex items-center gap-2"
+              style={{ background: checked ? tk.surfaceAlt : "transparent", color: checked ? tk.text : tk.textMuted, fontWeight: checked ? 600 : 400 }}>
+              <span className="w-4 h-4 rounded flex items-center justify-center shrink-0" style={{ border: `1.5px solid ${checked ? accent : tk.border}`, background: checked ? accent : "transparent" }}>
+                {checked && <Check size={11} color="#fff" />}
+              </span>
+              {o.color && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: o.color }} />}
+              <span className="truncate">{o.label || o.name || o}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+  const toggleCategory = (name) => setFilters((f) => ({ ...f, categories: f.categories.includes(name) ? f.categories.filter((c) => c !== name) : [...f.categories, name] }));
+  const toggleStatus = (key) => setFilters((f) => ({ ...f, statuses: f.statuses.includes(key) ? f.statuses.filter((c) => c !== key) : [...f.statuses, key] }));
+  const togglePriority = (key) => setFilters((f) => ({ ...f, priorities: f.priorities.includes(key) ? f.priorities.filter((c) => c !== key) : [...f.priorities, key] }));
+  return (
+    <div className="fixed inset-0 z-[140] flex" onClick={onClose}>
+      <div style={{ background: "rgba(0,0,0,0.35)" }} className="flex-1" />
+      <div onClick={(e) => e.stopPropagation()} className="w-72 h-full overflow-y-auto p-4" style={{ background: tk.surface, borderLeft: `1px solid ${tk.border}` }}>
+        <div className="flex items-center justify-between mb-4">
+          <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Filters</span>
+          <IconBtn tk={tk} title="Close" onClick={onClose}><X size={16} /></IconBtn>
+        </div>
+        <MultiSection title="Status" options={STATUSES} values={filters.statuses} onToggle={toggleStatus} onClearSection={() => setFilters((f) => ({ ...f, statuses: [] }))} />
+        <MultiSection title="Priority" options={PRIORITIES} values={filters.priorities} onToggle={togglePriority} onClearSection={() => setFilters((f) => ({ ...f, priorities: [] }))} />
+        <MultiSection title="Category" options={categories} values={filters.categories} onToggle={toggleCategory} onClearSection={() => setFilters((f) => ({ ...f, categories: [] }))} />
+        <Section title="Tag" options={allTags.map((t) => ({ key: t, label: `#${t}` }))} value={filters.tag} onPick={(v) => setFilters((f) => ({ ...f, tag: v }))} />
+        <button onClick={() => setFilters({ statuses: [], priorities: [], categories: [], tag: "", title: "", due: "" })} className="w-full mt-2 py-2 rounded-lg text-xs font-medium" style={{ background: `${accent}1A`, color: accent }}>
+          Clear all filters
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Theme / customize popover                                               */
+/* ---------------------------------------------------------------------- */
+
+function CustomizePopover({ tk, settings, setSettings, onClose }) {
+  const fileRef = useRef(null);
+  return (
+    <div className="absolute right-0 mt-2 w-64 rounded-xl overflow-hidden z-50 p-4" style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
+      <div className="text-xs font-semibold mb-2" style={{ color: tk.text }}>Accent color</div>
+      <div className="flex gap-2 mb-4">
+        {ACCENT_OPTIONS.map((c) => (
+          <button key={c} onClick={() => setSettings((s) => ({ ...s, accentColor: c }))} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: c }}>
+            {settings.accentColor === c && <Check size={13} color="#fff" />}
+          </button>
+        ))}
+      </div>
+      <div className="text-xs font-semibold mb-2" style={{ color: tk.text }}>Background</div>
+      <div className="flex gap-2">
+        <button onClick={() => fileRef.current?.click()} className="flex-1 text-xs py-1.5 rounded-lg flex items-center justify-center gap-1.5" style={{ background: tk.surfaceAlt, color: tk.text }}>
+          <ImageIcon size={13} /> Upload
+        </button>
+        {settings.bgImage && (
+          <button onClick={() => setSettings((s) => ({ ...s, bgImage: null }))} className="flex-1 text-xs py-1.5 rounded-lg" style={{ background: tk.surfaceAlt, color: "#FB7185" }}>Remove</button>
+        )}
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        const dataUrl = await fileToDataUrl(f);
+        setSettings((s) => ({ ...s, bgImage: dataUrl }));
+      }} />
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Projects sidebar (left)                                                 */
+/* ---------------------------------------------------------------------- */
+
+function ProjectsSidebar({ tk, open, onClose, projects, tasks, onSelect, onCreate, onRename, onDelete, accent }) {
+  const [newName, setNewName] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editValue, setEditValue] = useState("");
+  if (!open) return null;
+
+  const submit = () => {
+    if (!newName.trim()) return;
+    onCreate(newName.trim());
+    setNewName("");
+  };
+
+  return (
+    <div className="fixed inset-0 z-[140] flex" onClick={onClose}>
+      <div onClick={(e) => e.stopPropagation()} className="w-72 h-full overflow-y-auto p-4" style={{ background: tk.surface, borderRight: `1px solid ${tk.border}` }}>
+        <div className="flex items-center justify-between mb-4">
+          <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Projects</span>
+          <IconBtn tk={tk} title="Close" onClick={onClose}><X size={16} /></IconBtn>
+        </div>
+        <div className="space-y-1 mb-4">
+          {projects.length === 0 && <div className="text-xs" style={{ color: tk.textFaint }}>No projects yet.</div>}
+          {projects.map((p) => {
+            const count = tasks.filter((t) => t.projectId === p.id).length;
+            const editing = editingId === p.id;
+            return (
+              <div key={p.id} className="group flex items-center gap-1.5 rounded-lg px-2 py-1.5" style={{ background: tk.surfaceAlt }}>
+                {editing ? (
+                  <input value={editValue} onChange={(e) => setEditValue(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Enter" && editValue.trim()) { onRename(p.id, editValue.trim()); setEditingId(null); } if (e.key === "Escape") setEditingId(null); }}
+                    autoFocus className="flex-1 text-sm bg-transparent outline-none" style={{ color: tk.text }} />
+                ) : (
+                  <button onClick={() => onSelect(p.id)} className="flex-1 text-left text-sm truncate" style={{ color: tk.text }}>{p.name}</button>
+                )}
+                <span className="text-[10px]" style={{ color: tk.textFaint }}>{count}</span>
+                <button onClick={() => { setEditingId(p.id); setEditValue(p.name); }} className="opacity-0 group-hover:opacity-100"><Pencil size={12} style={{ color: tk.textFaint }} /></button>
+                <button onClick={() => onDelete(p.id)} className="opacity-0 group-hover:opacity-100"><Trash2 size={12} style={{ color: "#FB7185" }} /></button>
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex items-center gap-2">
+          <input value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()}
+            placeholder="New project name…" className="flex-1 text-sm rounded-lg px-3 py-1.5 outline-none" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px solid ${tk.border}` }} />
+          <button onClick={submit} className="px-2.5 py-1.5 rounded-lg text-white" style={{ background: accent }}><Plus size={14} /></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Project tree                                                            */
+/* ---------------------------------------------------------------------- */
+
+function TreeNode({ task, tasks, tk, accent, onOpen, onAddChild, onDelete, onReparent, onMove, isRoot, isFirst, isLast }) {
+  const [dragOver, setDragOver] = useState(false);
+  const children = tasks.filter((t) => t.parentTaskId === task.id).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const done = task.status === "done";
+  const descendants = getDescendants(tasks, task.id);
+  const pct = descendants.length > 0 ? Math.round((descendants.filter((d) => d.status === "done").length / descendants.length) * 100) : null;
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOver(false);
+    const draggedId = e.dataTransfer.getData("text/plain");
+    if (!draggedId || draggedId === task.id) return;
+    if (isDescendantOf(tasks, draggedId, task.id)) return;
+    onReparent(draggedId, task.id);
+  };
+
+  return (
+    <div className="mb-2">
+      <div className="group relative flex items-center gap-2 rounded-lg cursor-pointer transition-shadow"
+        draggable
+        onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", task.id); }}
+        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={handleDrop}
+        style={{
+          background: dragOver ? `${accent}1A` : isRoot ? tk.surfaceAlt : tk.surface,
+          border: `1px solid ${dragOver ? accent : tk.border}`,
+          borderLeft: `${isRoot ? 4 : 3}px solid ${PRIORITY_MAP[task.priority].color}`,
+          boxShadow: isRoot ? tk.shadow : "none",
+          padding: isRoot ? "10px 14px" : "6px 12px",
+        }}
+        onClick={() => onOpen(task)}>
+        <GripVertical size={13} style={{ color: tk.textFaint }} className="opacity-0 group-hover:opacity-100 shrink-0 cursor-grab" />
+        {isRoot ? <Flag size={13} style={{ color: accent }} className="shrink-0" /> : <CornerDownRight size={12} style={{ color: tk.textFaint }} className="shrink-0" />}
+        <span className="flex-1 min-w-0"><span className={(isRoot ? "text-[15px] font-semibold" : "text-sm") + " truncate inline-block max-w-full align-bottom"} style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span></span>
+        {pct !== null && <span className="text-[11px] font-semibold shrink-0" style={{ color: pct === 100 ? "#2DD4BF" : tk.textFaint }}>{pct}%</span>}
+        <Pill color={STATUS_MAP[task.status].color} tk={tk}>{STATUS_MAP[task.status].label}</Pill>
+        <button onClick={(e) => { e.stopPropagation(); onMove(task.id, -1); }} disabled={isFirst} className="opacity-0 group-hover:opacity-100 shrink-0 disabled:opacity-0" title="Move up">
+          <ArrowUp size={13} style={{ color: tk.textFaint }} />
+        </button>
+        <button onClick={(e) => { e.stopPropagation(); onMove(task.id, 1); }} disabled={isLast} className="opacity-0 group-hover:opacity-100 shrink-0 disabled:opacity-0" title="Move down">
+          <ArrowDown size={13} style={{ color: tk.textFaint }} />
+        </button>
+        <button onClick={(e) => { e.stopPropagation(); onAddChild(task.id); }} className="opacity-0 group-hover:opacity-100 shrink-0" title="Add sub-task">
+          <Plus size={13} style={{ color: tk.textFaint }} />
+        </button>
+        <button onClick={(e) => { e.stopPropagation(); onDelete(task.id); }} className="opacity-0 group-hover:opacity-100 shrink-0" title="Remove from project">
+          <Trash2 size={13} style={{ color: "#FB7185" }} />
+        </button>
+        <div className="hidden md:block absolute left-0 top-full mt-1 z-20 w-56 p-2.5 rounded-lg text-xs opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity"
+          style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow, color: tk.textMuted }}>
+          <div style={{ color: tk.text }} className="font-medium mb-1">{task.title}</div>
+          {task.description && <div className="mb-1">{task.description}</div>}
+          {task.dueDate && <div style={{ fontFamily: "IBM Plex Mono, monospace" }}>{fmtDate(task.dueDate)}</div>}
+        </div>
+      </div>
+      {children.length > 0 && (
+        <div className="ml-5 pl-4 mt-2" style={{ borderLeft: `2px solid ${tk.border}` }}>
+          {children.map((c, i) => <TreeNode key={c.id} task={c} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={onAddChild} onDelete={onDelete} onReparent={onReparent} onMove={onMove} isRoot={false} isFirst={i === 0} isLast={i === children.length - 1} />)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ProjectView({ project, tasks, tk, accent, onOpen, onAddTask, onRenameProject, onDeleteProject, onDeleteTask, onReparentTask, onMoveTask, onClose, orientation, setOrientation }) {
+  const [editing, setEditing] = useState(false);
+  const [nameValue, setNameValue] = useState(project.name);
+  const [scale, setScale] = useState(1);
+  const [rootDragOver, setRootDragOver] = useState(false);
+  const outerRef = useRef(null);
+  const innerRef = useRef(null);
+  const roots = tasks.filter((t) => t.projectId === project.id && !t.parentTaskId).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const allProjectTasks = tasks.filter((t) => t.projectId === project.id);
+  const projectPct = allProjectTasks.length > 0 ? Math.round((allProjectTasks.filter((t) => t.status === "done").length / allProjectTasks.length) * 100) : null;
+
+  useEffect(() => {
+    if (orientation !== "horizontal") { setScale(1); return; }
+    const recompute = () => {
+      if (!outerRef.current || !innerRef.current) return;
+      const outerW = outerRef.current.clientWidth;
+      const innerW = innerRef.current.scrollWidth;
+      setScale(innerW > outerW && innerW > 0 ? Math.max(0.5, outerW / innerW) : 1);
+    };
+    recompute();
+    const ro = new ResizeObserver(recompute);
+    if (outerRef.current) ro.observe(outerRef.current);
+    window.addEventListener("resize", recompute);
+    return () => { ro.disconnect(); window.removeEventListener("resize", recompute); };
+  }, [orientation, roots.length, tasks]);
+
+  const naturalHeight = innerRef.current?.offsetHeight;
+
+  const handleRootDrop = (e) => {
+    e.preventDefault();
+    setRootDragOver(false);
+    const draggedId = e.dataTransfer.getData("text/plain");
+    if (!draggedId) return;
+    onReparentTask(draggedId, null);
+  };
+
+  return (
+    <div className="rounded-2xl p-4" style={{ background: tk.surface, border: `1px solid ${tk.border}` }}>
+      <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <IconBtn tk={tk} title="Back" onClick={onClose}><ChevronLeft size={16} /></IconBtn>
+          {editing ? (
+            <input value={nameValue} onChange={(e) => setNameValue(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { onRenameProject(project.id, nameValue.trim() || project.name); setEditing(false); } }}
+              onBlur={() => { onRenameProject(project.id, nameValue.trim() || project.name); setEditing(false); }}
+              autoFocus className="text-lg font-bold bg-transparent outline-none" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }} />
+          ) : (
+            <button onClick={() => setEditing(true)} className="flex items-center gap-1.5">
+              <span className="text-lg font-bold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>{project.name}</span>
+              <Pencil size={13} style={{ color: tk.textFaint }} />
+            </button>
+          )}
+          {projectPct !== null && (
+            <span className="text-xs font-semibold px-2 py-1 rounded-full" style={{ background: projectPct === 100 ? "#2DD4BF1A" : `${accent}1A`, color: projectPct === 100 ? "#2DD4BF" : accent }}>
+              {projectPct}% complete
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex gap-1 rounded-lg p-1" style={{ background: tk.surfaceAlt }}>
+            <button onClick={() => setOrientation("vertical")} className="text-xs px-2.5 py-1 rounded-lg font-medium" style={{ background: orientation === "vertical" ? accent : "transparent", color: orientation === "vertical" ? "#fff" : tk.textMuted }}>Vertical</button>
+            <button onClick={() => setOrientation("horizontal")} className="text-xs px-2.5 py-1 rounded-lg font-medium" style={{ background: orientation === "horizontal" ? accent : "transparent", color: orientation === "horizontal" ? "#fff" : tk.textMuted }}>Horizontal</button>
+          </div>
+          <button onClick={() => onAddTask(project.id, null)} className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg font-semibold text-white" style={{ background: accent }}>
+            <Plus size={13} /> Add task
+          </button>
+          <IconBtn tk={tk} title="Delete project" onClick={() => onDeleteProject(project.id)}><Trash2 size={16} style={{ color: "#FB7185" }} /></IconBtn>
+        </div>
+      </div>
+
+      {roots.length === 0 ? (
+        <div className="text-center py-14 rounded-xl" style={{ border: `1px dashed ${tk.border}`, color: tk.textFaint }}>
+          <div className="text-sm mb-3">No tasks in this project yet.</div>
+          <button onClick={() => onAddTask(project.id, null)} className="text-xs px-3 py-1.5 rounded-lg font-medium" style={{ background: tk.surfaceAlt, color: tk.text }}>
+            + Add the first task
+          </button>
+        </div>
+      ) : orientation === "horizontal" ? (
+        <div ref={outerRef} style={{ overflow: "hidden", height: scale < 1 && naturalHeight ? naturalHeight * scale : "auto" }}
+          onDragOver={(e) => { e.preventDefault(); setRootDragOver(true); }} onDragLeave={() => setRootDragOver(false)} onDrop={handleRootDrop}>
+          <div ref={innerRef} className="flex gap-4 items-start" style={{ transform: `scale(${scale})`, transformOrigin: "top left", width: scale < 1 ? `${100 / scale}%` : "auto" }}>
+            {roots.map((t, i) => (
+              <div key={t.id} style={{ minWidth: 220, flex: "0 0 auto" }}>
+                <TreeNode task={t} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={(pid) => onAddTask(project.id, pid)} onDelete={onDeleteTask} onReparent={onReparentTask} onMove={onMoveTask} isRoot isFirst={i === 0} isLast={i === roots.length - 1} />
+              </div>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div onDragOver={(e) => { e.preventDefault(); setRootDragOver(true); }} onDragLeave={() => setRootDragOver(false)} onDrop={handleRootDrop}
+          style={{ background: rootDragOver ? `${accent}0D` : "transparent", borderRadius: 8 }}>
+          {roots.map((t, i) => <TreeNode key={t.id} task={t} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={(pid) => onAddTask(project.id, pid)} onDelete={onDeleteTask} onReparent={onReparentTask} onMove={onMoveTask} isRoot isFirst={i === 0} isLast={i === roots.length - 1} />)}
+        </div>
+      )}
+      <div className="text-[11px] mt-3" style={{ color: tk.textFaint }}>Tip: drag a task card onto another to make it a sub-task, or drop it on empty space to make it top-level.</div>
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Main App                                                                  */
+/* ---------------------------------------------------------------------- */
+
+export default function TaskManagerApp() {
+  const [theme, setTheme] = useState("light");
+  const [settings, setSettings] = useState({ accentColor: "#5B5BD6", bgImage: null });
+  const [tasks, setTasks] = useState([]);
+  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [projects, setProjects] = useState([]);
+  const [activeProjectId, setActiveProjectId] = useState(null);
+  const [orientation, setOrientation] = useState("horizontal");
+  const [projectsOpen, setProjectsOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [view, setView] = useState("dashboard");
+  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState({ statuses: [], priorities: [], categories: [], tag: "", title: "", due: "" });
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [modalTask, setModalTask] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [calFocus, setCalFocus] = useState(new Date());
+  const [calMode, setCalMode] = useState("month");
+  const [weekFocus, setWeekFocus] = useState(new Date());
+  const [now, setNow] = useState(new Date());
+  const [sortKey, setSortKey] = useState("dueDate");
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  const fileImportRef = useRef(null);
+  const tk = useThemeTokens(theme);
+  const accent = settings.accentColor || "#5B5BD6";
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("taskflow-state");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const rawTasks = parsed.tasks?.length ? parsed.tasks : seedTasks();
+        setTasks(rawTasks.map(normalizeTask));
+        setCategories(DEFAULT_CATEGORIES);
+        setProjects(parsed.projects || []);
+        setTheme(parsed.theme || "light");
+        setSettings(parsed.settings || { accentColor: "#5B5BD6", bgImage: null });
+      } else setTasks(seedTasks().map(normalizeTask));
+    } catch { setTasks(seedTasks().map(normalizeTask)); } finally { setLoaded(true); }
+  }, []);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const t = setTimeout(() => {
+      try { localStorage.setItem("taskflow-state", JSON.stringify({ tasks, categories, projects, theme, settings })); } catch { /* ignore */ }
+    }, 400);
+    return () => clearTimeout(t);
+  }, [tasks, categories, projects, theme, settings, loaded]);
+
+  useEffect(() => { const id = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(id); }, []);
+
+  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 1800); };
+  const allTags = useMemo(() => [...new Set(tasks.flatMap((t) => t.tags))], [tasks]);
+  const taskMap = useMemo(() => Object.fromEntries(tasks.map((t) => [t.id, t])), [tasks]);
+
+  const filtered = useMemo(() => {
+    let list = tasks.filter((t) => {
+      if (search && !`${t.title} ${t.description}`.toLowerCase().includes(search.toLowerCase())) return false;
+      if (filters.statuses.length > 0 && !filters.statuses.includes(t.status)) return false;
+      if (filters.priorities.length > 0 && !filters.priorities.includes(t.priority)) return false;
+      if (filters.categories.length > 0 && !filters.categories.includes(t.category)) return false;
+      if (filters.tag && !t.tags.includes(filters.tag)) return false;
+      if (filters.title && !t.title.toLowerCase().includes(filters.title.toLowerCase())) return false;
+      if (filters.due && !matchesDue(t, filters.due, now)) return false;
+      return true;
+    });
+    list = [...list].sort((a, b) => {
+      if (sortKey === "dueDate") return (a.dueDate ? new Date(a.dueDate) : Infinity) - (b.dueDate ? new Date(b.dueDate) : Infinity);
+      if (sortKey === "priority") return PRIORITIES.findIndex((p) => p.key === b.priority) - PRIORITIES.findIndex((p) => p.key === a.priority);
+      if (sortKey === "title") return a.title.localeCompare(b.title);
+      if (sortKey === "status") return a.status.localeCompare(b.status);
+      if (sortKey === "category") return (a.category || "").localeCompare(b.category || "");
+      return 0;
+    });
+    return list;
+  }, [tasks, search, filters, sortKey, now]);
+
+  const stats = useMemo(() => ({
+    todo: tasks.filter((t) => t.status === "todo").length,
+    waiting: tasks.filter((t) => t.status === "waiting").length,
+    inprogress: tasks.filter((t) => t.status === "inprogress").length,
+    done: tasks.filter((t) => t.status === "done").length,
+    overdue: tasks.filter((t) => isOverdue(t)).length,
+  }), [tasks]);
+
+  const reminders = useMemo(() => tasks.filter((t) => dueSoon(t) || isOverdue(t)), [tasks]);
+
+  const openNew = (defaults = {}) => setModalTask(emptyTask(defaults));
+  const openEdit = (t) => setModalTask(t);
+
+  const nextDueDate = (dueDate, freq) => {
+    const d = new Date(dueDate);
+    if (freq === "daily") d.setDate(d.getDate() + 1);
+    if (freq === "weekly") d.setDate(d.getDate() + 7);
+    if (freq === "monthly") d.setMonth(d.getMonth() + 1);
+    return d.toISOString();
+  };
+
+  const saveTask = (form) => {
+    setTasks((prev) => {
+      const exists = prev.some((t) => t.id === form.id);
+      const old = prev.find((t) => t.id === form.id);
+      const saved = { ...form, plannedDue: (old && old.plannedDue) || form.dueDate || null };
+      let next = exists ? prev.map((t) => (t.id === form.id ? saved : t)) : [...prev, saved];
+      if (exists && form.status === "done" && form.recurring && form.dueDate) {
+        const prevTask = prev.find((t) => t.id === form.id);
+        if (prevTask.status !== "done") {
+          next = [...next, emptyTask({
+            title: form.title, description: form.description, priority: form.priority,
+            category: form.category, tags: form.tags, assignee: form.assignee,
+            recurring: form.recurring, dueDate: nextDueDate(form.dueDate, form.recurring.frequency), plannedDue: nextDueDate(form.dueDate, form.recurring.frequency),
+          })];
+        }
+      }
+      return next;
+    });
+    setModalTask(null);
+    showToast(tasks.some((t) => t.id === form.id) ? "Task updated" : "Task created");
+  };
+
+  const deleteTask = (id) => { setTasks((prev) => prev.filter((t) => t.id !== id)); setModalTask(null); showToast("Task deleted"); };
+  const duplicateTask = (form) => {
+    const copy = { ...form, id: uid(), title: `${form.title} (copy)`, status: "todo", createdAt: new Date().toISOString(), completedAt: null, plannedDue: form.dueDate || null };
+    setTasks((prev) => [...prev, copy]); setModalTask(null); showToast("Task duplicated");
+  };
+  const moveTask = (id, status) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status, completedAt: status === "done" ? new Date().toISOString() : null } : t));
+  const rescheduleTask = (id, newIso) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, dueDate: newIso, plannedDue: t.plannedDue || newIso } : t));
+
+  const createProject = (name) => { const p = { id: uid(), name, createdAt: new Date().toISOString() }; setProjects((prev) => [...prev, p]); showToast("Project created"); };
+  const renameProject = (id, name) => setProjects((prev) => prev.map((p) => p.id === id ? { ...p, name } : p));
+  const deleteProject = (id) => {
+    setProjects((prev) => prev.filter((p) => p.id !== id));
+    setTasks((prev) => prev.map((t) => t.projectId === id ? { ...t, projectId: null, parentTaskId: null } : t));
+    if (activeProjectId === id) { setActiveProjectId(null); setView("dashboard"); }
+    showToast("Project deleted");
+  };
+  const addTaskInProject = (projectId, parentTaskId) => openNew({ projectId, parentTaskId });
+  const openProject = (id) => { setActiveProjectId(id); setView("project"); setProjectsOpen(false); };
+  const reparentTask = (id, newParentId) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, parentTaskId: newParentId } : t));
+  const moveSiblingTask = (id, dir) => {
+    setTasks((prev) => {
+      const task = prev.find((t) => t.id === id);
+      if (!task) return prev;
+      const siblings = prev.filter((t) => t.parentTaskId === task.parentTaskId && t.projectId === task.projectId).sort((a, b) => (a.order || 0) - (b.order || 0));
+      const idx = siblings.findIndex((t) => t.id === id);
+      const swapIdx = idx + dir;
+      if (swapIdx < 0 || swapIdx >= siblings.length) return prev;
+      const other = siblings[swapIdx];
+      return prev.map((t) => t.id === task.id ? { ...t, order: other.order } : t.id === other.id ? { ...t, order: task.order } : t);
+    });
+  };
+  const deleteProjectTask = (id) => {
+    setTasks((prev) => {
+      const target = prev.find((t) => t.id === id);
+      if (!target) return prev;
+      return prev.filter((t) => t.id !== id).map((t) => t.parentTaskId === id ? { ...t, parentTaskId: target.parentTaskId } : t);
+    });
+    showToast("Task removed");
+  };
+
+  const exportJSON = () => {
+    const blob = new Blob([JSON.stringify({ tasks, categories }, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href = url; a.download = "taskflow-export.json"; a.click();
+    URL.revokeObjectURL(url); showToast("Exported JSON");
+  };
+
+  const importJSON = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(reader.result);
+        if (parsed.tasks) setTasks((prev) => [...prev, ...parsed.tasks.map((t) => normalizeTask({ ...t, id: uid() }))]);
+        showToast("Imported successfully");
+      } catch { showToast("Import failed — invalid file"); }
+    };
+    reader.readAsText(file); e.target.value = "";
+  };
+
+  const views = [
+    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={15} /> },
+    { key: "board", label: "Board", icon: <LayoutGrid size={15} /> },
+    { key: "week", label: "Week", icon: <CalendarRange size={15} /> },
+    { key: "list", label: "List", icon: <ListIcon size={15} /> },
+    { key: "calendar", label: "Calendar", icon: <CalendarIcon size={15} /> },
+  ];
+
+  if (!loaded) return <div style={{ background: tk.bg, height: "100vh" }}><style>{FONTS}</style></div>;
+
+  const wkInfo = isoWeekInfo(now);
+  const wkStart = startOfIsoWeek(now);
+
+  const outerStyle = settings.bgImage
+    ? { backgroundImage: `linear-gradient(${tk.bg}D9, ${tk.bg}D9), url(${settings.bgImage})`, backgroundSize: "cover", backgroundAttachment: "fixed", backgroundPosition: "center", minHeight: "100vh", fontFamily: "Inter, sans-serif" }
+    : { background: tk.bg, minHeight: "100vh", fontFamily: "Inter, sans-serif" };
+
+  return (
+    <div style={outerStyle}>
+      <style>{FONTS}{`
+        @keyframes fadein { from { opacity:0; transform: translate(-50%, 8px);} to { opacity:1; transform: translate(-50%,0);} }
+        * { box-sizing: border-box; }
+        input::placeholder, textarea::placeholder { color: ${tk.textFaint}; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-thumb { background: ${tk.border}; border-radius: 8px; }
+      `}</style>
+
+      <div className="sticky top-0 z-40 px-4 md:px-6 py-3" style={{ background: tk.bg + "EE", backdropFilter: "blur(8px)", borderBottom: `1px solid ${tk.border}` }}>
+        <div className="flex items-center gap-3 max-w-6xl mx-auto">
+          <div className="flex items-center gap-2 mr-1">
+            <div className="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-xs" style={{ background: accent, fontFamily: "Sora, sans-serif" }}>T</div>
+            <span className="text-sm font-bold hidden sm:block" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Taskflow</span>
+          </div>
+
+          <button onClick={() => { setWeekFocus(new Date()); setView("week"); }} title={`${fmtDay(wkStart)} – ${fmtDay(addDays(wkStart, 6))}`}
+            className="shrink-0 px-2 py-1 rounded-lg text-xs font-semibold" style={{ background: `${accent}1A`, color: accent, fontFamily: "IBM Plex Mono, monospace" }}>
+            <span className="md:hidden">W{wkInfo.week}</span><span className="hidden md:inline">Week {wkInfo.week}</span>
+          </button>
+
+          <div className="flex items-center gap-1 rounded-xl p-1 overflow-x-auto" style={{ background: tk.surfaceAlt }}>
+            {views.map((v) => (
+              <button key={v.key} onClick={() => setView(v.key)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition"
+                style={{ background: view === v.key ? tk.surface : "transparent", color: view === v.key ? tk.text : tk.textMuted, boxShadow: view === v.key ? tk.shadow : "none" }}>
+                {v.icon} <span className="hidden md:inline">{v.label}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="flex-1 flex items-center gap-2 rounded-xl px-3 py-1.5 max-w-xs" style={{ background: tk.surfaceAlt }}>
+            <Search size={14} style={{ color: tk.textFaint }} />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tasks…" className="bg-transparent text-xs outline-none flex-1" style={{ color: tk.text }} />
+          </div>
+
+          <div className="ml-auto flex items-center gap-1">
+            <IconBtn tk={tk} title="Projects" onClick={() => setProjectsOpen(true)} active={projectsOpen || view === "project"}><Layers size={16} /></IconBtn>
+            {view !== "dashboard" && view !== "project" && (
+              <IconBtn tk={tk} title="Filters" onClick={() => setFiltersOpen(true)} active={!!(filters.statuses.length > 0 || filters.priorities.length > 0 || filters.categories.length > 0 || filters.tag || filters.title || filters.due)}>
+                <Filter size={16} />
+              </IconBtn>
+            )}
+            <div className="relative">
+              <IconBtn tk={tk} title="Customize" onClick={() => setCustomizeOpen((o) => !o)} active={customizeOpen}><Palette size={16} /></IconBtn>
+              {customizeOpen && <CustomizePopover tk={tk} settings={settings} setSettings={setSettings} onClose={() => setCustomizeOpen(false)} />}
+            </div>
+            <div className="relative">
+              <IconBtn tk={tk} title="Reminders" onClick={() => setReminderOpen((o) => !o)} active={reminderOpen}><Bell size={16} /></IconBtn>
+              {reminders.length > 0 && <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full text-[9px] flex items-center justify-center text-white font-bold" style={{ background: "#FB7185" }}>{reminders.length}</span>}
+              {reminderOpen && (
+                <div className="absolute right-0 mt-2 w-72 rounded-xl overflow-hidden z-50" style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
+                  <div className="px-3 py-2 text-xs font-semibold" style={{ borderBottom: `1px solid ${tk.border}`, color: tk.text }}>Upcoming & overdue</div>
+                  {reminders.length === 0 && <div className="px-3 py-4 text-xs text-center" style={{ color: tk.textFaint }}>Nothing due soon 🎉</div>}
+                  {reminders.map((t) => (
+                    <div key={t.id} onClick={() => { openEdit(t); setReminderOpen(false); }} className="px-3 py-2 text-xs cursor-pointer flex items-center gap-2" style={{ borderBottom: `1px solid ${tk.border}` }}
+                      onMouseEnter={(e) => e.currentTarget.style.background = tk.hoverBg} onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}>
+                      <AlertTriangle size={12} style={{ color: isOverdue(t) ? "#FB7185" : "#F5A524" }} />
+                      <span className="flex-1 truncate" style={{ color: tk.text }}>{t.title}</span>
+                      <span style={{ color: tk.textFaint, fontFamily: "IBM Plex Mono, monospace" }}>{fmtDate(t.dueDate)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <IconBtn tk={tk} title="Export JSON" onClick={exportJSON}><Download size={16} /></IconBtn>
+            <IconBtn tk={tk} title="Import JSON" onClick={() => fileImportRef.current?.click()}><Upload size={16} /></IconBtn>
+            <input ref={fileImportRef} type="file" accept="application/json" className="hidden" onChange={importJSON} />
+            <IconBtn tk={tk} title="Toggle theme" onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</IconBtn>
+            <button onClick={() => openNew()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: accent }}>
+              <Plus size={14} /> <span className="hidden sm:inline">New task</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div className={`mx-auto px-4 md:px-6 py-5 ${view === "project" || view === "week" ? "max-w-[1600px]" : "max-w-6xl"}`}>
+        {view === "dashboard" && (
+          <div className="space-y-5">
+            <div className="flex flex-wrap gap-3">
+              <StatCard label="To do" value={stats.todo} color="#9CA3AF" icon={<Circle size={16} />} tk={tk} />
+              <StatCard label="Waiting" value={stats.waiting} color="#A78BFA" icon={<Timer size={16} />} tk={tk} />
+              <StatCard label="In progress" value={stats.inprogress} color={accent} icon={<Clock size={16} />} tk={tk} />
+              <StatCard label="Completed" value={stats.done} color="#2DD4BF" icon={<CheckCircle2 size={16} />} tk={tk} />
+              <StatCard label="Overdue" value={stats.overdue} color="#FB7185" icon={<AlertTriangle size={16} />} tk={tk} />
+            </div>
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <div className="lg:col-span-2"><MomentumRing tasks={tasks} tk={tk} accent={accent} /></div>
+              <EfficiencyCard tasks={tasks} tk={tk} accent={accent} now={now} />
+            </div>
+            <div>
+              <div className="text-sm font-semibold mb-2" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Upcoming</div>
+              <ListView tasks={filtered.filter((t) => t.status !== "done").slice(0, 6)} tk={tk} onOpen={openEdit} categories={categories} sortKey={sortKey} setSortKey={setSortKey} filters={filters} setFilters={setFilters} accent={accent} now={now} />
+            </div>
+          </div>
+        )}
+        {view === "board" && <BoardView tasks={filtered} tk={tk} onOpen={openEdit} onMove={moveTask} categories={categories} taskMap={taskMap} />}
+        {view === "week" && (
+          <WeekBoardView tasks={filtered} tk={tk} accent={accent} onOpen={openEdit} onReschedule={rescheduleTask}
+            onCreateOnDate={(d) => openNew({ dueDate: d.toISOString() })} categories={categories} taskMap={taskMap}
+            focusDate={weekFocus} setFocusDate={setWeekFocus} now={now} />
+        )}
+        {view === "list" && <ListView tasks={filtered} tk={tk} onOpen={openEdit} categories={categories} sortKey={sortKey} setSortKey={setSortKey} filters={filters} setFilters={setFilters} accent={accent} now={now} />}
+        {view === "calendar" && (
+          <CalendarView tasks={filtered} tk={tk} onOpen={openEdit} focusDate={calFocus} setFocusDate={setCalFocus} mode={calMode} setMode={setCalMode}
+            onCreateOnDate={(d) => openNew({ dueDate: d.toISOString() })} onReschedule={rescheduleTask} accent={accent} />
+        )}
+        {view === "project" && activeProjectId && projects.some((p) => p.id === activeProjectId) && (
+          <ProjectView project={projects.find((p) => p.id === activeProjectId)} tasks={tasks} tk={tk} accent={accent}
+            onOpen={openEdit} onAddTask={addTaskInProject} onRenameProject={renameProject} onDeleteProject={deleteProject}
+            onDeleteTask={deleteProjectTask} onReparentTask={reparentTask} onMoveTask={moveSiblingTask}
+            onClose={() => setView("dashboard")} orientation={orientation} setOrientation={setOrientation} />
+        )}
+      </div>
+
+      <FilterSidebar tk={tk} open={filtersOpen} onClose={() => setFiltersOpen(false)} filters={filters} setFilters={setFilters} categories={categories} allTags={allTags} accent={accent} />
+      <ProjectsSidebar tk={tk} open={projectsOpen} onClose={() => setProjectsOpen(false)} projects={projects} tasks={tasks}
+        onSelect={openProject} onCreate={createProject} onRename={renameProject} onDelete={deleteProject} accent={accent} />
+
+      {modalTask && (
+        <TaskModal task={modalTask} tk={tk} categories={categories} allTasks={tasks} projects={projects} onClose={() => setModalTask(null)} onSave={saveTask} onDelete={deleteTask} onDuplicate={duplicateTask} accent={accent} />
+      )}
+      <Toast toast={toast} tk={tk} />
+    </div>
+  );
+}
+
+            
