@@ -4,9 +4,9 @@ import {
   Calendar as CalendarIcon, Bell, Filter, X, Trash2, Copy,
   CheckCircle2, Circle, Clock, AlertTriangle, User,
   Paperclip, Repeat, ChevronLeft, ChevronRight, GripVertical, Check,
-  Download, Upload, Timer, Play, Pause, RotateCcw, ChevronDown,
+  Download, Upload, Timer, ChevronDown,
   ArrowUp, ArrowDown, Link2, Palette, Image as ImageIcon,
-  Layers, Pencil, Mail, Flag, CornerDownRight
+  Layers, Pencil, Mail, Flag, CornerDownRight, CalendarRange, Target
 } from "lucide-react";
 
 /* ---------------------------------------------------------------------- */
@@ -32,23 +32,23 @@ const STATUSES = [
 ];
 const STATUS_MAP = Object.fromEntries(STATUSES.map((s) => [s.key, s]));
 
-const DEFAULT_CATEGORIES_BASE = [
-  { name: "Work", color: "#5B5BD6" },
-  { name: "Personal", color: "#F5A524" },
-  { name: "Growth", color: "#2DD4BF" },
-  { name: "Admin", color: "#FB7185" },
-];
-const CATEGORY_PALETTE = ["#5B5BD6", "#2DD4BF", "#FB7185", "#F5A524", "#38BDF8", "#A78BFA", "#F472B6", "#34D399", "#FBBF24", "#60A5FA", "#EF4444"];
-const NEW_CATEGORY_NAMES = ["Marketing", "Displays", "Project Part", "Logistic", "Issues", "GW", "Trainings", "Forecast", "Reply", "Call", "Orders"];
 const DEFAULT_CATEGORIES = [
-  ...DEFAULT_CATEGORIES_BASE,
-  ...NEW_CATEGORY_NAMES.map((name, i) => ({ name, color: CATEGORY_PALETTE[i % CATEGORY_PALETTE.length] })),
+  { name: "TSM", color: "#F5A524" },
+  { name: "Partners", color: "#2DD4BF" },
+  { name: "Marketing", color: "#5B5BD6" },
+  { name: "Svetlana", color: "#F472B6" },
+  { name: "Reporting", color: "#84CC16" },
+  { name: "Issues", color: "#38BDF8" },
+  { name: "Forecast", color: "#34D399" },
+  { name: "AOP", color: "#A78BFA" },
+  { name: "Orders", color: "#EF4444" },
+  { name: "Accruals", color: "#FB923C" },
+  { name: "Other", color: "#9CA3AF" },
 ];
-function mergeCategories(saved, defaults) {
-  const map = new Map();
-  defaults.forEach((c) => map.set(c.name, c));
-  (saved || []).forEach((c) => map.set(c.name, c));
-  return Array.from(map.values());
+const CATEGORY_NAMES = new Set(DEFAULT_CATEGORIES.map((c) => c.name));
+function normalizeCategory(name) {
+  if (!name) return "";
+  return CATEGORY_NAMES.has(name) ? name : "Other";
 }
 
 const RECUR_OPTIONS = [
@@ -106,12 +106,15 @@ function fileToDataUrl(file) {
   });
 }
 function normalizeTask(t) {
-  return {
+  const n = {
     emailLink: "", endTime: null, projectId: null, parentTaskId: null,
     notesImages: [], attachments: [], tags: [], subtasks: [],
     order: t.createdAt ? Date.parse(t.createdAt) : Date.now(),
     ...t,
+    category: normalizeCategory(t.category),
   };
+  if (n.plannedDue === undefined) n.plannedDue = n.dueDate || null;
+  return n;
 }
 function isDescendantOf(tasks, ancestorId, taskId) {
   let current = tasks.find((t) => t.id === taskId);
@@ -126,6 +129,87 @@ function getDescendants(tasks, id) {
   return direct.reduce((acc, t) => [...acc, t, ...getDescendants(tasks, t.id)], []);
 }
 
+/* ---- ISO weeks (Monday-first) ---- */
+function addDays(d, n) { const dt = new Date(d); dt.setDate(dt.getDate() + n); return dt; }
+function startOfIsoWeek(d) {
+  const dt = new Date(d);
+  dt.setHours(0, 0, 0, 0);
+  dt.setDate(dt.getDate() - ((dt.getDay() + 6) % 7));
+  return dt;
+}
+function isoWeekInfo(d) {
+  const dt = new Date(d);
+  dt.setHours(0, 0, 0, 0);
+  dt.setDate(dt.getDate() + 3 - ((dt.getDay() + 6) % 7));
+  const week1 = new Date(dt.getFullYear(), 0, 4);
+  const week = 1 + Math.round(((dt - week1) / 86400000 - 3 + ((week1.getDay() + 6) % 7)) / 7);
+  return { week, year: dt.getFullYear() };
+}
+function isoWeeksInYear(y) { return isoWeekInfo(new Date(y, 11, 28)).week; }
+function mondayOfIsoWeek(year, week) { return addDays(startOfIsoWeek(new Date(year, 0, 4)), (week - 1) * 7); }
+function weeksOfMonth(y, m) {
+  const out = [];
+  let d = addDays(startOfIsoWeek(new Date(y, m, 1)), -7);
+  for (let i = 0; i < 8; i++) {
+    const th = addDays(d, 3);
+    if (th.getFullYear() === y && th.getMonth() === m) out.push(d);
+    d = addDays(d, 7);
+  }
+  return out;
+}
+
+/* ---- Efficiency: done by its due date and not moved to another week ---- */
+function isOnTime(t) {
+  if (t.status !== "done" || !t.plannedDue) return false;
+  const planned = new Date(t.plannedDue);
+  const due = new Date(t.dueDate || t.plannedDue);
+  if (startOfIsoWeek(due).getTime() !== startOfIsoWeek(planned).getTime()) return false;
+  if (!t.completedAt) return true;
+  const dueEnd = new Date(due);
+  dueEnd.setHours(23, 59, 59, 999);
+  return new Date(t.completedAt).getTime() <= dueEnd.getTime();
+}
+function weekStats(tasks, monday, now) {
+  const start = monday.getTime(), end = addDays(monday, 7).getTime();
+  let planned = 0, ok = 0;
+  tasks.forEach((t) => {
+    if (!t.plannedDue) return;
+    const p = new Date(t.plannedDue).getTime();
+    if (p < start || p >= end) return;
+    planned++;
+    if (isOnTime(t)) ok++;
+  });
+  const future = start > now.getTime();
+  return { planned, ok, future, pct: planned > 0 && !future ? Math.round((ok / planned) * 100) : null };
+}
+
+/* ---- "Done" marker (highlighter) ---- */
+function doneBg(tk) { return `rgba(250, 204, 21, ${tk.isDark ? 0.4 : 0.6})`; }
+function doneMark(tk) {
+  return {
+    background: `linear-gradient(transparent 15%, ${doneBg(tk)} 15%, ${doneBg(tk)} 92%, transparent 92%)`,
+    borderRadius: 3, padding: "0 4px", WebkitBoxDecorationBreak: "clone", boxDecorationBreak: "clone",
+  };
+}
+
+/* ---- list column filter: due presets ---- */
+const DUE_OPTIONS = [
+  { key: "overdue", label: "Overdue" }, { key: "today", label: "Today" },
+  { key: "week", label: "This week" }, { key: "next7", label: "Next 7 days" }, { key: "nodate", label: "No date" },
+];
+function matchesDue(t, key, now) {
+  if (key === "nodate") return !t.dueDate;
+  if (!t.dueDate) return false;
+  const due = new Date(t.dueDate);
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  if (key === "overdue") return isOverdue(t);
+  if (key === "today") return dateKey(due) === dateKey(now);
+  if (key === "week") return startOfIsoWeek(due).getTime() === startOfIsoWeek(now).getTime();
+  if (key === "next7") return due >= today && due < addDays(today, 7);
+  return true;
+}
+
 /* ---------------------------------------------------------------------- */
 /* Seed data                                                               */
 /* ---------------------------------------------------------------------- */
@@ -138,33 +222,33 @@ function seedTasks() {
     {
       id: t1, title: "Redesign onboarding flow", description: "Simplify the 5-step signup into 2 steps.",
       priority: "high", status: "inprogress", dueDate: new Date(now + day * 1).toISOString(),
-      category: "Work", tags: ["design", "ux"], assignee: "Nino", recurring: null, dependsOn: null,
+      category: "TSM", tags: ["design", "ux"], assignee: "Nino", recurring: null, dependsOn: null,
       subtasks: [{ id: uid(), title: "Wireframes", done: true }, { id: uid(), title: "Review with team", done: false }],
       notes: "", notesImages: [], attachments: [], timeSpent: 25, createdAt: new Date(now - day * 3).toISOString(), completedAt: null,
     },
     {
       id: t2, title: "Quarterly supplier report", description: "Compile Q2 numbers for ABC & Alta.",
       priority: "high", status: "todo", dueDate: new Date(now - day * 1).toISOString(),
-      category: "Work", tags: ["report"], assignee: "", recurring: null, dependsOn: null,
+      category: "TSM", tags: ["report"], assignee: "", recurring: null, dependsOn: null,
       subtasks: [], notes: "", notesImages: [], attachments: [], timeSpent: 0, createdAt: new Date(now - day * 5).toISOString(), completedAt: null,
     },
     {
       id: uid(), title: "Morning run", description: "5k easy pace.",
       priority: "low", status: "todo", dueDate: new Date(now + day * 0.3).toISOString(),
-      category: "Personal", tags: ["health"], assignee: "", recurring: { frequency: "daily" }, dependsOn: null,
+      category: "Other", tags: ["health"], assignee: "", recurring: { frequency: "daily" }, dependsOn: null,
       subtasks: [], notes: "", notesImages: [], attachments: [], timeSpent: 0, createdAt: new Date(now - day).toISOString(), completedAt: null,
     },
     {
       id: uid(), title: "Read: Atomic Habits — ch. 4", description: "",
       priority: "medium", status: "done", dueDate: new Date(now - day * 2).toISOString(),
-      category: "Growth", tags: ["reading"], assignee: "", recurring: null, dependsOn: null,
+      category: "Other", tags: ["reading"], assignee: "", recurring: null, dependsOn: null,
       subtasks: [], notes: "Great chapter on identity-based habits.", notesImages: [], attachments: [], timeSpent: 40,
       createdAt: new Date(now - day * 6).toISOString(), completedAt: new Date(now - day * 2).toISOString(),
     },
     {
       id: uid(), title: "Team sync — Caucasus region", description: "Weekly alignment call.",
       priority: "medium", status: "inprogress", dueDate: new Date(now + day * 2).toISOString(),
-      category: "Work", tags: ["meeting"], assignee: "Team", recurring: { frequency: "weekly" }, dependsOn: t1,
+      category: "TSM", tags: ["meeting"], assignee: "Team", recurring: { frequency: "weekly" }, dependsOn: t1,
       subtasks: [{ id: uid(), title: "Prep agenda", done: true }], notes: "", notesImages: [], attachments: [],
       timeSpent: 10, createdAt: new Date(now - day * 4).toISOString(), completedAt: null,
     },
@@ -179,12 +263,12 @@ function useThemeTokens(theme) {
   return useMemo(() => {
     const light = {
       bg: "#F7F8FA", surface: "#FFFFFF", surfaceAlt: "#F1F2F6", border: "#E5E7EB",
-      text: "#14161A", textMuted: "#6B7280", textFaint: "#9CA3AF", hoverBg: "#F1F2F5",
+      text: "#14161A", textMuted: "#6B7280", textFaint: "#9CA3AF", hoverBg: "#F1F2F5", isDark: false,
       shadow: "0 1px 2px rgba(20,22,26,0.04), 0 4px 12px rgba(20,22,26,0.04)",
     };
     const dark = {
       bg: "#0E1015", surface: "#171A21", surfaceAlt: "#1D212B", border: "#262B36",
-      text: "#F3F4F6", textMuted: "#9CA3AF", textFaint: "#6B7280", hoverBg: "#1E222B",
+      text: "#F3F4F6", textMuted: "#9CA3AF", textFaint: "#6B7280", hoverBg: "#1E222B", isDark: true,
       shadow: "0 1px 2px rgba(0,0,0,0.3), 0 8px 24px rgba(0,0,0,0.35)",
     };
     return theme === "dark" ? dark : light;
@@ -296,9 +380,9 @@ function TaskCard({ task, tk, onOpen, onDragStart, categories, taskMap }) {
   return (
     <div draggable onDragStart={(e) => onDragStart(e, task.id)} onClick={() => onOpen(task)}
       className="rounded-xl p-3 mb-2.5 cursor-pointer group transition-shadow"
-      style={{ background: tk.surface, border: `1px solid ${tk.border}`, borderLeft: `3px solid ${PRIORITY_MAP[task.priority].color}`, boxShadow: tk.shadow, opacity: done ? 0.65 : 1 }}>
+      style={{ background: tk.surface, border: `1px solid ${tk.border}`, borderLeft: `3px solid ${PRIORITY_MAP[task.priority].color}`, boxShadow: tk.shadow }}>
       <div className="flex items-start justify-between gap-2">
-        <div className="text-sm font-medium leading-snug" style={{ color: tk.text, textDecoration: done ? "line-through" : "none" }}>{task.title}</div>
+        <div className="text-sm font-medium leading-snug min-w-0"><span style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span></div>
         <GripVertical size={14} style={{ color: tk.textFaint }} className="opacity-0 group-hover:opacity-100 shrink-0 mt-0.5" />
       </div>
       {task.description && <div className="text-xs mt-1 line-clamp-2" style={{ color: tk.textMuted }}>{task.description}</div>}
@@ -361,18 +445,98 @@ function BoardView({ tasks, tk, onOpen, onMove, categories, taskMap }) {
 /* List view                                                                */
 /* ---------------------------------------------------------------------- */
 
-function ListView({ tasks, tk, onOpen, categories, sortKey, setSortKey }) {
-  const cols = [
-    { key: "title", label: "Task" }, { key: "status", label: "Status" },
-    { key: "priority", label: "Priority" }, { key: "dueDate", label: "Due" }, { key: "category", label: "Category" },
-  ];
+function CheckRow({ checked, label, color, onClick, tk, accent, radio }) {
   return (
-    <div className="rounded-2xl overflow-hidden" style={{ background: tk.surface, border: `1px solid ${tk.border}` }}>
-      <div className="grid grid-cols-[1fr_100px_100px_130px_110px] px-4 py-2.5 text-xs font-semibold" style={{ borderBottom: `1px solid ${tk.border}`, color: tk.textMuted }}>
-        {cols.map((c) => (
-          <button key={c.key} onClick={() => setSortKey(c.key)} className="text-left flex items-center gap-1 hover:opacity-70">
-            {c.label} {sortKey === c.key && <ChevronDown size={12} />}
-          </button>
+    <button onClick={onClick} className="w-full text-left text-sm px-2 py-1.5 rounded-lg flex items-center gap-2"
+      style={{ background: checked ? tk.surfaceAlt : "transparent", color: checked ? tk.text : tk.textMuted, fontWeight: checked ? 600 : 400 }}>
+      <span className={`w-4 h-4 flex items-center justify-center shrink-0 ${radio ? "rounded-full" : "rounded"}`}
+        style={{ border: `1.5px solid ${checked ? accent : tk.border}`, background: checked ? accent : "transparent" }}>
+        {checked && <Check size={11} color="#fff" />}
+      </span>
+      {color && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color }} />}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function ColumnFilter({ active, tk, accent, width = 224, children }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState({ top: 0, left: 0 });
+  const btnRef = useRef(null);
+  const toggle = (e) => {
+    e.stopPropagation();
+    if (!open && btnRef.current) {
+      const r = btnRef.current.getBoundingClientRect();
+      setPos({ top: r.bottom + 6, left: Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) });
+    }
+    setOpen((o) => !o);
+  };
+  return (
+    <>
+      <button ref={btnRef} onClick={toggle} title="Filter this column" className="p-1 rounded shrink-0 hover:opacity-70 relative"
+        style={{ color: active ? accent : tk.textFaint }}>
+        <Filter size={12} />
+        {active && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full" style={{ background: accent }} />}
+      </button>
+      {open && (
+        <div className="fixed inset-0 z-[170]" onClick={(e) => { e.stopPropagation(); setOpen(false); }}>
+          <div onClick={(e) => e.stopPropagation()} className="fixed rounded-xl p-2 max-h-80 overflow-y-auto"
+            style={{ top: pos.top, left: pos.left, width, background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
+            {children}
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function ListView({ tasks, tk, onOpen, categories, sortKey, setSortKey, filters, setFilters, accent, now }) {
+  const GRID = "grid grid-cols-[1fr_110px_110px_140px_130px]";
+  const toggle = (field, key) => setFilters((f) => ({ ...f, [field]: f[field].includes(key) ? f[field].filter((x) => x !== key) : [...f[field], key] }));
+  const setField = (field, value) => setFilters((f) => ({ ...f, [field]: value }));
+  const ClearLink = ({ show, onClick }) => (show ? <button onClick={onClick} className="text-[11px] px-2 py-1" style={{ color: accent }}>Clear</button> : null);
+
+  const headers = [
+    { key: "title", label: "Task", active: !!filters.title,
+      panel: (
+        <div className="p-1">
+          <input autoFocus value={filters.title} onChange={(e) => setField("title", e.target.value)} placeholder="Title contains…"
+            className="w-full text-sm rounded-lg px-2.5 py-1.5 outline-none" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px solid ${tk.border}` }} />
+          <ClearLink show={!!filters.title} onClick={() => setField("title", "")} />
+        </div>
+      ) },
+    { key: "status", label: "Status", active: filters.statuses.length > 0,
+      panel: (<>
+        {STATUSES.map((o) => <CheckRow key={o.key} tk={tk} accent={accent} label={o.label} color={o.color} checked={filters.statuses.includes(o.key)} onClick={() => toggle("statuses", o.key)} />)}
+        <ClearLink show={filters.statuses.length > 0} onClick={() => setField("statuses", [])} />
+      </>) },
+    { key: "priority", label: "Priority", active: filters.priorities.length > 0,
+      panel: (<>
+        {PRIORITIES.map((o) => <CheckRow key={o.key} tk={tk} accent={accent} label={o.label} color={o.color} checked={filters.priorities.includes(o.key)} onClick={() => toggle("priorities", o.key)} />)}
+        <ClearLink show={filters.priorities.length > 0} onClick={() => setField("priorities", [])} />
+      </>) },
+    { key: "dueDate", label: "Due", active: !!filters.due,
+      panel: (<>
+        {DUE_OPTIONS.map((o) => <CheckRow key={o.key} radio tk={tk} accent={accent} label={o.label} checked={filters.due === o.key} onClick={() => setField("due", filters.due === o.key ? "" : o.key)} />)}
+        <ClearLink show={!!filters.due} onClick={() => setField("due", "")} />
+      </>) },
+    { key: "category", label: "Category", active: filters.categories.length > 0,
+      panel: (<>
+        {categories.map((o) => <CheckRow key={o.name} tk={tk} accent={accent} label={o.name} color={o.color} checked={filters.categories.includes(o.name)} onClick={() => toggle("categories", o.name)} />)}
+        <ClearLink show={filters.categories.length > 0} onClick={() => setField("categories", [])} />
+      </>) },
+  ];
+
+  return (
+    <div className="rounded-2xl" style={{ background: tk.surface, border: `1px solid ${tk.border}` }}>
+      <div className={`${GRID} px-4 py-2.5 text-xs font-semibold`} style={{ borderBottom: `1px solid ${tk.border}`, color: tk.textMuted }}>
+        {headers.map((c) => (
+          <div key={c.key} className="flex items-center gap-0.5 min-w-0">
+            <button onClick={() => setSortKey(c.key)} className="text-left flex items-center gap-1 hover:opacity-70" title="Sort">
+              {c.label} {sortKey === c.key && <ChevronDown size={12} />}
+            </button>
+            <ColumnFilter active={c.active} tk={tk} accent={accent} width={c.key === "category" ? 220 : 200}>{c.panel}</ColumnFilter>
+          </div>
         ))}
       </div>
       {tasks.length === 0 && <div className="p-8 text-center text-sm" style={{ color: tk.textFaint }}>No tasks match your filters.</div>}
@@ -382,26 +546,131 @@ function ListView({ tasks, tk, onOpen, categories, sortKey, setSortKey }) {
         const done = t.status === "done";
         return (
           <div key={t.id} onClick={() => onOpen(t)}
-            className="grid grid-cols-[1fr_100px_100px_130px_110px] px-4 py-3 items-center cursor-pointer text-sm"
-            style={{ borderBottom: `1px solid ${tk.border}`, opacity: done ? 0.55 : 1 }}
+            className={`${GRID} px-4 py-3 items-center cursor-pointer text-sm`}
+            style={{ borderBottom: `1px solid ${tk.border}` }}
             onMouseEnter={(e) => e.currentTarget.style.background = tk.hoverBg}
             onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}>
             <div className="flex items-center gap-2 pr-2 min-w-0">
               <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: PRIORITY_MAP[t.priority].color }} />
-              <span className="truncate" style={{ color: tk.text, textDecoration: done ? "line-through" : "none" }}>{t.title}</span>
+              <span className="truncate" style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{t.title}</span>
               {t.recurring && <Repeat size={12} style={{ color: tk.textFaint }} className="shrink-0" />}
             </div>
-            {done ? (
-              <span className="text-xs" style={{ color: tk.textFaint, textDecoration: "line-through" }}>Done</span>
-            ) : (
-              <span className="text-xs font-medium" style={{ color: STATUS_MAP[t.status].color }}>{STATUS_MAP[t.status].label}</span>
-            )}
+            <span className="text-xs font-medium" style={{ color: STATUS_MAP[t.status].color }}>{STATUS_MAP[t.status].label}</span>
             <span style={{ color: PRIORITY_MAP[t.priority].color }} className="text-xs font-medium">{PRIORITY_MAP[t.priority].label}</span>
             <span className="text-xs" style={{ color: overdue ? "#FB7185" : tk.textMuted, fontFamily: "IBM Plex Mono, monospace" }}>{fmtDate(t.dueDate)}</span>
             {cat ? <Pill color={cat.color} tk={tk}>{cat.name}</Pill> : <span style={{ color: tk.textFaint }} className="text-xs">—</span>}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------- */
+/* Week board (Mon–Sun columns)                                             */
+/* ---------------------------------------------------------------------- */
+
+function WeekBoardView({ tasks, tk, accent, onOpen, onReschedule, onCreateOnDate, categories, taskMap, focusDate, setFocusDate, now }) {
+  const [dragOverKey, setDragOverKey] = useState(null);
+  const [weekInput, setWeekInput] = useState("");
+  const monday = startOfIsoWeek(focusDate);
+  const info = isoWeekInfo(monday);
+  const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  const isCurrent = monday.getTime() === startOfIsoWeek(now).getTime();
+  const todayKey = dateKey(now);
+
+  const byDay = useMemo(() => {
+    const map = {};
+    tasks.forEach((t) => {
+      if (!t.dueDate) return;
+      const k = dateKey(t.dueDate);
+      (map[k] = map[k] || []).push(t);
+    });
+    Object.values(map).forEach((arr) => arr.sort((a, b) => new Date(a.dueDate) - new Date(b.dueDate)));
+    return map;
+  }, [tasks]);
+
+  const weekTasks = days.flatMap((d) => byDay[dateKey(d)] || []);
+  const doneCount = weekTasks.filter((t) => t.status === "done").length;
+
+  const applyWeekInput = () => {
+    const n = parseInt(weekInput, 10);
+    setWeekInput("");
+    if (!n) return;
+    setFocusDate(mondayOfIsoWeek(info.year, Math.min(Math.max(n, 1), isoWeeksInYear(info.year))));
+  };
+
+  const onDragStart = (e, id) => e.dataTransfer.setData("text/plain", id);
+  const onDropDay = (e, d) => {
+    e.preventDefault();
+    setDragOverKey(null);
+    const id = e.dataTransfer.getData("text/plain");
+    const t = taskMap[id];
+    if (!t || !t.dueDate) return;
+    const od = new Date(t.dueDate);
+    const nd = new Date(d);
+    nd.setHours(od.getHours(), od.getMinutes(), 0, 0);
+    onReschedule(id, nd.toISOString());
+  };
+
+  const navBtn = (label, onClick, active) => (
+    <button onClick={onClick} className="text-xs px-3 py-1.5 rounded-lg font-medium"
+      style={{ background: active ? accent : tk.surfaceAlt, color: active ? "#fff" : tk.text }}>{label}</button>
+  );
+
+  return (
+    <div>
+      <div className="flex items-center justify-between flex-wrap gap-3 mb-4">
+        <div>
+          <div className="text-lg font-bold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>
+            Week {info.week} <span className="text-sm font-medium" style={{ color: tk.textMuted }}>· {fmtDay(days[0])} – {fmtDay(days[6])}, {days[6].getFullYear()}</span>
+          </div>
+          <div className="text-xs mt-0.5" style={{ color: tk.textFaint }}>{weekTasks.length} tasks · {doneCount} done</div>
+        </div>
+        <div className="flex items-center gap-2 flex-wrap">
+          {navBtn("‹ Previous", () => setFocusDate(addDays(monday, -7)), false)}
+          {navBtn("Current week", () => setFocusDate(new Date()), isCurrent)}
+          {navBtn("Next ›", () => setFocusDate(addDays(monday, 7)), false)}
+          <div className="flex items-center gap-1.5 rounded-lg px-2 py-1" style={{ background: tk.surfaceAlt }}>
+            <span className="text-xs" style={{ color: tk.textMuted }}>Week №</span>
+            <input type="number" min={1} max={53} value={weekInput} placeholder={String(info.week)}
+              onChange={(e) => setWeekInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") applyWeekInput(); }}
+              onBlur={applyWeekInput}
+              className="w-12 text-xs text-center bg-transparent outline-none" style={{ color: tk.text, fontFamily: "IBM Plex Mono, monospace" }} />
+          </div>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto pb-2">
+        <div className="grid gap-3" style={{ gridTemplateColumns: "repeat(7, minmax(170px, 1fr))" }}>
+          {days.map((d) => {
+            const k = dateKey(d);
+            const colTasks = byDay[k] || [];
+            const isToday = k === todayKey;
+            const dragOver = dragOverKey === k;
+            return (
+              <div key={k}
+                onDragOver={(e) => { e.preventDefault(); setDragOverKey(k); }}
+                onDragLeave={() => setDragOverKey((cur) => (cur === k ? null : cur))}
+                onDrop={(e) => onDropDay(e, d)}
+                className="rounded-2xl p-2.5 transition-colors group"
+                style={{ background: dragOver ? tk.surfaceAlt : "transparent", border: `1px ${dragOver ? "dashed" : "solid"} ${dragOver || isToday ? accent : tk.border}`, minHeight: 240 }}>
+                <div className="flex items-center gap-2 px-1 mb-3">
+                  <span className="text-sm font-semibold" style={{ color: isToday ? accent : tk.text, fontFamily: "Sora, sans-serif" }}>
+                    {d.toLocaleDateString(undefined, { weekday: "short" })} <span style={{ fontFamily: "IBM Plex Mono, monospace" }}>{d.getDate()}</span>
+                  </span>
+                  <span className="text-xs ml-auto" style={{ color: tk.textFaint }}>{colTasks.length}</span>
+                  <button onClick={() => onCreateOnDate(new Date(d.getFullYear(), d.getMonth(), d.getDate(), 9, 0))} title="Add task"
+                    className="opacity-0 group-hover:opacity-100" style={{ color: tk.textFaint }}><Plus size={14} /></button>
+                </div>
+                {colTasks.map((t) => <TaskCard key={t.id} task={t} tk={tk} onOpen={onOpen} onDragStart={onDragStart} categories={categories} taskMap={taskMap} />)}
+                {colTasks.length === 0 && <div className="text-xs text-center py-6 rounded-xl" style={{ color: tk.textFaint, border: `1px dashed ${tk.border}` }}>No tasks</div>}
+              </div>
+            );
+          })}
+        </div>
+      </div>
     </div>
   );
 }
@@ -423,7 +692,7 @@ function DayTasksModal({ date, tasks, tk, onOpen, onClose, onCreate }) {
           {tasks.map((t) => (
             <div key={t.id} onClick={() => onOpen(t)} className="rounded-lg p-2.5 cursor-pointer flex items-center gap-2"
               style={{ background: tk.surfaceAlt, borderLeft: `3px solid ${PRIORITY_MAP[t.priority].color}` }}>
-              <span className="text-sm flex-1 truncate" style={{ color: tk.text, textDecoration: t.status === "done" ? "line-through" : "none" }}>{t.title}</span>
+              <span className="flex-1 min-w-0"><span className="text-sm truncate inline-block max-w-full align-bottom" style={{ color: tk.text, ...(t.status === "done" ? doneMark(tk) : {}) }}>{t.title}</span></span>
               <span className="text-[11px]" style={{ color: tk.textFaint, fontFamily: "IBM Plex Mono, monospace" }}>
                 {new Date(t.dueDate).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
               </span>
@@ -593,7 +862,7 @@ function MonthGrid({ focusDate, byDate, tk, todayKey, onOpen, onCreateOnDate, on
                   <div key={t.id} draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", t.id)}
                     onClick={() => onOpen(t)} title={t.title}
                     className="text-[11px] px-1.5 py-1 rounded truncate cursor-grab active:cursor-grabbing"
-                    style={{ background: `${PRIORITY_MAP[t.priority].color}22`, color: tk.text, textDecoration: t.status === "done" ? "line-through" : "none" }}>
+                    style={{ background: t.status === "done" ? doneBg(tk) : `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
                     {t.title}
                   </div>
                 ))}
@@ -644,7 +913,7 @@ function HourGrid({ days, byDateHour, tk, todayKey, onOpen, accent, wide, onCrea
                       <div key={t.id} draggable onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", t.id); }}
                         onClick={(e) => { e.stopPropagation(); onOpen(t); }} title={t.title}
                         className="text-[10px] px-1.5 py-0.5 rounded truncate cursor-grab active:cursor-grabbing"
-                        style={{ background: `${PRIORITY_MAP[t.priority].color}22`, color: tk.text, textDecoration: t.status === "done" ? "line-through" : "none" }}>
+                        style={{ background: t.status === "done" ? doneBg(tk) : `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
                         {t.title}
                       </div>
                     ) : (
@@ -663,57 +932,98 @@ function HourGrid({ days, byDateHour, tk, todayKey, onOpen, accent, wide, onCrea
 }
 
 /* ---------------------------------------------------------------------- */
-/* Pomodoro widget                                                          */
+/* Efficiency widget                                                       */
 /* ---------------------------------------------------------------------- */
 
-function Pomodoro({ tk, tasks, onAddTime, accent }) {
-  const [seconds, setSeconds] = useState(25 * 60);
-  const [running, setRunning] = useState(false);
-  const [mode, setMode] = useState("focus");
-  const [linkedTaskId, setLinkedTaskId] = useState("");
-  const intervalRef = useRef(null);
+function EfficiencyCard({ tasks, tk, accent, now }) {
+  const [mode, setMode] = useState("week");
+  const curMonday = startOfIsoWeek(now);
+  const [selWeekRaw, setSelWeek] = useState(() => startOfIsoWeek(new Date()));
+  const [selMonth, setSelMonth] = useState(() => ({ y: new Date().getFullYear(), m: new Date().getMonth() }));
+  const sel = selWeekRaw.getTime() > curMonday.getTime() ? curMonday : selWeekRaw;
 
-  useEffect(() => {
-    if (running) {
-      intervalRef.current = setInterval(() => {
-        setSeconds((s) => {
-          if (s <= 1) {
-            clearInterval(intervalRef.current);
-            setRunning(false);
-            if (mode === "focus" && linkedTaskId) onAddTime(linkedTaskId, 25);
-            return mode === "focus" ? 5 * 60 : 25 * 60;
-          }
-          return s - 1;
-        });
-      }, 1000);
+  let bars = [], big = null, sub = "", label = "", delta = null, canNext = true;
+
+  if (mode === "week") {
+    const info = isoWeekInfo(sel);
+    const s = weekStats(tasks, sel, now);
+    const prev = weekStats(tasks, addDays(sel, -7), now);
+    big = s.pct;
+    sub = s.planned > 0 ? `${s.ok} of ${s.planned} on time` : "No tasks planned this week";
+    label = `Week ${info.week} · ${fmtDay(sel)} – ${fmtDay(addDays(sel, 6))}`;
+    if (s.pct !== null && prev.pct !== null) delta = { d: s.pct - prev.pct, vs: isoWeekInfo(addDays(sel, -7)).week };
+    canNext = sel.getTime() < curMonday.getTime();
+    let endMon = curMonday;
+    if (sel.getTime() < addDays(curMonday, -49).getTime()) endMon = addDays(sel, 49);
+    bars = Array.from({ length: 8 }, (_, i) => addDays(endMon, (i - 7) * 7)).map((w) => {
+      const st = weekStats(tasks, w, now);
+      return { key: w.getTime(), label: `W${isoWeekInfo(w).week}`, pct: st.pct, planned: st.planned, ok: st.ok, selected: w.getTime() === sel.getTime(), onClick: () => setSelWeek(w) };
+    });
+  } else {
+    const weeks = weeksOfMonth(selMonth.y, selMonth.m);
+    const stats = weeks.map((w) => weekStats(tasks, w, now));
+    const started = stats.filter((x) => !x.future);
+    const planned = started.reduce((n, x) => n + x.planned, 0);
+    const ok = started.reduce((n, x) => n + x.ok, 0);
+    big = planned > 0 ? Math.round((ok / planned) * 100) : null;
+    sub = planned > 0 ? `${ok} of ${planned} on time` : "No tasks planned this month";
+    label = new Date(selMonth.y, selMonth.m, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+    canNext = selMonth.y * 12 + selMonth.m < now.getFullYear() * 12 + now.getMonth();
+    bars = weeks.map((w, i) => ({
+      key: w.getTime(), label: `W${isoWeekInfo(w).week}`, pct: stats[i].pct, planned: stats[i].planned, ok: stats[i].ok,
+      selected: false, onClick: () => { setSelWeek(w); setMode("week"); },
+    }));
+  }
+
+  const go = (dir) => {
+    if (mode === "week") setSelWeek(addDays(sel, dir * 7));
+    else {
+      const d = new Date(selMonth.y, selMonth.m + dir, 1);
+      setSelMonth({ y: d.getFullYear(), m: d.getMonth() });
     }
-    return () => clearInterval(intervalRef.current);
-  }, [running, mode, linkedTaskId, onAddTime]);
-
-  const mm = pad(Math.floor(seconds / 60)), ss = pad(seconds % 60);
-  const activeTasks = tasks.filter((t) => t.status !== "done");
+  };
+  const modeBtn = (m, text) => (
+    <button onClick={() => setMode(m)} className="text-[11px] px-2 py-0.5 rounded-md font-medium"
+      style={{ background: mode === m ? accent : "transparent", color: mode === m ? "#fff" : tk.textMuted }}>{text}</button>
+  );
+  const BAR_H = 56;
 
   return (
     <div className="rounded-2xl p-4" style={{ background: tk.surface, border: `1px solid ${tk.border}` }}>
-      <div className="flex items-center gap-2 mb-3">
-        <Timer size={15} style={{ color: accent }} />
-        <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Pomodoro</span>
-        <span className="text-[11px] ml-auto px-2 py-0.5 rounded-full" style={{ background: tk.surfaceAlt, color: tk.textMuted }}>{mode === "focus" ? "Focus" : "Break"}</span>
+      <div className="flex items-center gap-2 mb-2">
+        <Target size={15} style={{ color: accent }} />
+        <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Efficiency</span>
+        <div className="ml-auto flex gap-0.5 rounded-lg p-0.5" style={{ background: tk.surfaceAlt }}>{modeBtn("week", "Weeks")}{modeBtn("month", "Month")}</div>
       </div>
-      <div className="text-center text-4xl font-bold py-3" style={{ color: tk.text, fontFamily: "IBM Plex Mono, monospace" }}>{mm}:{ss}</div>
-      <select value={linkedTaskId} onChange={(e) => setLinkedTaskId(e.target.value)}
-        className="w-full text-xs rounded-lg px-2 py-1.5 mb-3 outline-none" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px solid ${tk.border}` }}>
-        <option value="">Link to a task (optional)</option>
-        {activeTasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-      </select>
-      <div className="flex gap-2">
-        <button onClick={() => setRunning((r) => !r)} className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-medium text-white" style={{ background: accent }}>
-          {running ? <Pause size={14} /> : <Play size={14} />} {running ? "Pause" : "Start"}
-        </button>
-        <button onClick={() => { setRunning(false); setSeconds(mode === "focus" ? 25 * 60 : 5 * 60); }} className="px-3 rounded-lg" style={{ background: tk.surfaceAlt, color: tk.text }}>
-          <RotateCcw size={14} />
-        </button>
+
+      <div className="flex items-center gap-1 mb-1">
+        <button onClick={() => go(-1)} className="p-1 rounded hover:opacity-70" style={{ color: tk.textMuted }} title="Previous"><ChevronLeft size={14} /></button>
+        <span className="text-[11px] flex-1 text-center truncate" style={{ color: tk.textMuted }}>{label}</span>
+        <button onClick={() => go(1)} disabled={!canNext} className="p-1 rounded hover:opacity-70 disabled:opacity-25" style={{ color: tk.textMuted }} title="Next"><ChevronRight size={14} /></button>
       </div>
+
+      <div className="flex items-baseline gap-2 justify-center">
+        <span className="text-4xl font-bold" style={{ color: tk.text, fontFamily: "IBM Plex Mono, monospace" }}>{big === null ? "—" : `${big}%`}</span>
+        {delta && delta.d !== 0 && (
+          <span className="text-[11px] font-semibold" style={{ color: delta.d > 0 ? "#2DD4BF" : "#FB7185" }}>
+            {delta.d > 0 ? "▲" : "▼"} {Math.abs(delta.d)} pts vs W{delta.vs}
+          </span>
+        )}
+      </div>
+      <div className="text-xs text-center mb-3" style={{ color: tk.textMuted }}>{sub}</div>
+
+      <div className="flex items-end gap-1.5" style={{ height: BAR_H + 34 }}>
+        {bars.map((b) => (
+          <button key={b.key} onClick={b.onClick} title={b.pct === null ? `${b.label}: no data` : `${b.label}: ${b.pct}% (${b.ok}/${b.planned} on time)`}
+            aria-label={b.pct === null ? `${b.label} no data` : `${b.label} ${b.pct} percent`}
+            className="flex-1 min-w-0 flex flex-col items-center justify-end gap-1 h-full">
+            <span className="text-[10px]" style={{ color: b.selected ? tk.text : tk.textMuted, fontFamily: "IBM Plex Mono, monospace", fontWeight: b.selected ? 700 : 400 }}>{b.pct === null ? "—" : b.pct}</span>
+            <div style={{ width: "100%", maxWidth: 28, height: b.pct === null ? 3 : Math.max(3, Math.round((b.pct / 100) * BAR_H)), background: b.pct === null ? tk.border : b.selected || mode === "month" ? accent : `${accent}66`, borderRadius: "4px 4px 0 0" }} />
+            <span className="text-[10px]" style={{ color: b.selected ? tk.text : tk.textFaint, fontFamily: "IBM Plex Mono, monospace" }}>{b.label}</span>
+          </button>
+        ))}
+      </div>
+      <div className="text-[10px] mt-2 leading-snug" style={{ color: tk.textFaint }}>On time = done by its due date and not moved to another week.</div>
     </div>
   );
 }
@@ -845,7 +1155,7 @@ function TaskModal({ task, tk, categories, allTasks, projects, onClose, onSave, 
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className={labelCls} style={{ color: tk.textMuted }}>Due date & time</label>
+              <label className={labelCls} style={{ color: tk.textMuted }}>Due date & time{form.plannedDue && form.dueDate && dateKey(form.plannedDue) !== dateKey(form.dueDate) && <span style={{ color: tk.textFaint, fontWeight: 400 }}> · planned {fmtDate(form.plannedDue)}</span>}</label>
               <input type="datetime-local" value={form.dueDate ? toLocalInputValue(form.dueDate) : ""}
                 onChange={(e) => update({ dueDate: e.target.value ? new Date(e.target.value).toISOString() : null })}
                 className="w-full text-sm rounded-lg px-3 py-1.5 outline-none" style={inputStyle} />
@@ -995,660 +1305,3 @@ function TaskModal({ task, tk, categories, allTasks, projects, onClose, onSave, 
                 </div>
               ))}
             </div>
-            <label className="text-xs px-3 py-1.5 rounded-lg inline-flex items-center gap-1.5 cursor-pointer" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px dashed ${tk.border}` }}>
-              <Paperclip size={13} /> Attach file
-              <input type="file" multiple className="hidden" onChange={(e) => handleAttach(e.target.files)} />
-            </label>
-          </div>
-
-          {form.timeSpent > 0 && <div className="text-xs flex items-center gap-1.5" style={{ color: tk.textFaint }}><Timer size={12} /> {form.timeSpent} min tracked</div>}
-        </div>
-
-        <div className="sticky bottom-0 flex gap-2 px-5 py-4" style={{ background: tk.surface, borderTop: `1px solid ${tk.border}` }}>
-          <button onClick={onClose} className="flex-1 py-2.5 rounded-xl text-sm font-medium" style={{ background: tk.surfaceAlt, color: tk.text }}>Cancel</button>
-          <button onClick={() => onSave(form)} disabled={!form.title.trim()} className="flex-1 py-2.5 rounded-xl text-sm font-semibold text-white disabled:opacity-40" style={{ background: accent }}>
-            {isNew ? "Create task" : "Save changes"}
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------------- */
-/* Filter sidebar (vertical, left)                                         */
-/* ---------------------------------------------------------------------- */
-
-function FilterSidebar({ tk, open, onClose, filters, setFilters, categories, allTags, accent }) {
-  if (!open) return null;
-  const Section = ({ title, options, value, onPick }) => (
-    <div className="mb-5">
-      <div className="text-[11px] font-semibold uppercase tracking-wide mb-2" style={{ color: tk.textFaint }}>{title}</div>
-      <div className="space-y-1">
-        <button onClick={() => onPick("")} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg" style={{ background: value === "" ? tk.surfaceAlt : "transparent", color: value === "" ? tk.text : tk.textMuted, fontWeight: value === "" ? 600 : 400 }}>All</button>
-        {options.map((o) => (
-          <button key={o.key || o} onClick={() => onPick(o.key || o)} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg flex items-center gap-2"
-            style={{ background: value === (o.key || o) ? tk.surfaceAlt : "transparent", color: value === (o.key || o) ? tk.text : tk.textMuted, fontWeight: value === (o.key || o) ? 600 : 400 }}>
-            {o.color && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: o.color }} />}
-            <span className="truncate">{o.label || o.name || o}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-  const MultiSection = ({ title, options, values, onToggle, onClearSection }) => (
-    <div className="mb-5">
-      <div className="flex items-center justify-between mb-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: tk.textFaint }}>{title} <span style={{ color: tk.textFaint, fontWeight: 400 }}>(pick several)</span></div>
-        {values.length > 0 && <button onClick={onClearSection} className="text-[11px]" style={{ color: accent }}>Clear</button>}
-      </div>
-      <div className="space-y-1">
-        {options.map((o) => {
-          const key = o.key || o.name || o;
-          const checked = values.includes(key);
-          return (
-            <button key={key} onClick={() => onToggle(key)} className="w-full text-left text-sm px-2.5 py-1.5 rounded-lg flex items-center gap-2"
-              style={{ background: checked ? tk.surfaceAlt : "transparent", color: checked ? tk.text : tk.textMuted, fontWeight: checked ? 600 : 400 }}>
-              <span className="w-4 h-4 rounded flex items-center justify-center shrink-0" style={{ border: `1.5px solid ${checked ? accent : tk.border}`, background: checked ? accent : "transparent" }}>
-                {checked && <Check size={11} color="#fff" />}
-              </span>
-              {o.color && <span className="w-2 h-2 rounded-full shrink-0" style={{ background: o.color }} />}
-              <span className="truncate">{o.label || o.name || o}</span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-  const toggleCategory = (name) => setFilters((f) => ({ ...f, categories: f.categories.includes(name) ? f.categories.filter((c) => c !== name) : [...f.categories, name] }));
-  const toggleStatus = (key) => setFilters((f) => ({ ...f, statuses: f.statuses.includes(key) ? f.statuses.filter((c) => c !== key) : [...f.statuses, key] }));
-  const togglePriority = (key) => setFilters((f) => ({ ...f, priorities: f.priorities.includes(key) ? f.priorities.filter((c) => c !== key) : [...f.priorities, key] }));
-  return (
-    <div className="fixed inset-0 z-[140] flex" onClick={onClose}>
-      <div style={{ background: "rgba(0,0,0,0.35)" }} className="flex-1" />
-      <div onClick={(e) => e.stopPropagation()} className="w-72 h-full overflow-y-auto p-4" style={{ background: tk.surface, borderLeft: `1px solid ${tk.border}` }}>
-        <div className="flex items-center justify-between mb-4">
-          <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Filters</span>
-          <IconBtn tk={tk} title="Close" onClick={onClose}><X size={16} /></IconBtn>
-        </div>
-        <MultiSection title="Status" options={STATUSES} values={filters.statuses} onToggle={toggleStatus} onClearSection={() => setFilters((f) => ({ ...f, statuses: [] }))} />
-        <MultiSection title="Priority" options={PRIORITIES} values={filters.priorities} onToggle={togglePriority} onClearSection={() => setFilters((f) => ({ ...f, priorities: [] }))} />
-        <MultiSection title="Category" options={categories} values={filters.categories} onToggle={toggleCategory} onClearSection={() => setFilters((f) => ({ ...f, categories: [] }))} />
-        <Section title="Tag" options={allTags.map((t) => ({ key: t, label: `#${t}` }))} value={filters.tag} onPick={(v) => setFilters((f) => ({ ...f, tag: v }))} />
-        <button onClick={() => setFilters({ statuses: [], priorities: [], categories: [], tag: "" })} className="w-full mt-2 py-2 rounded-lg text-xs font-medium" style={{ background: `${accent}1A`, color: accent }}>
-          Clear all filters
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------------- */
-/* Theme / customize popover                                               */
-/* ---------------------------------------------------------------------- */
-
-function CustomizePopover({ tk, settings, setSettings, onClose }) {
-  const fileRef = useRef(null);
-  return (
-    <div className="absolute right-0 mt-2 w-64 rounded-xl overflow-hidden z-50 p-4" style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
-      <div className="text-xs font-semibold mb-2" style={{ color: tk.text }}>Accent color</div>
-      <div className="flex gap-2 mb-4">
-        {ACCENT_OPTIONS.map((c) => (
-          <button key={c} onClick={() => setSettings((s) => ({ ...s, accentColor: c }))} className="w-7 h-7 rounded-full flex items-center justify-center" style={{ background: c }}>
-            {settings.accentColor === c && <Check size={13} color="#fff" />}
-          </button>
-        ))}
-      </div>
-      <div className="text-xs font-semibold mb-2" style={{ color: tk.text }}>Background</div>
-      <div className="flex gap-2">
-        <button onClick={() => fileRef.current?.click()} className="flex-1 text-xs py-1.5 rounded-lg flex items-center justify-center gap-1.5" style={{ background: tk.surfaceAlt, color: tk.text }}>
-          <ImageIcon size={13} /> Upload
-        </button>
-        {settings.bgImage && (
-          <button onClick={() => setSettings((s) => ({ ...s, bgImage: null }))} className="flex-1 text-xs py-1.5 rounded-lg" style={{ background: tk.surfaceAlt, color: "#FB7185" }}>Remove</button>
-        )}
-      </div>
-      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={async (e) => {
-        const f = e.target.files?.[0];
-        if (!f) return;
-        const dataUrl = await fileToDataUrl(f);
-        setSettings((s) => ({ ...s, bgImage: dataUrl }));
-      }} />
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------------- */
-/* Projects sidebar (left)                                                 */
-/* ---------------------------------------------------------------------- */
-
-function ProjectsSidebar({ tk, open, onClose, projects, tasks, onSelect, onCreate, onRename, onDelete, accent }) {
-  const [newName, setNewName] = useState("");
-  const [editingId, setEditingId] = useState(null);
-  const [editValue, setEditValue] = useState("");
-  if (!open) return null;
-
-  const submit = () => {
-    if (!newName.trim()) return;
-    onCreate(newName.trim());
-    setNewName("");
-  };
-
-  return (
-    <div className="fixed inset-0 z-[140] flex" onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} className="w-72 h-full overflow-y-auto p-4" style={{ background: tk.surface, borderRight: `1px solid ${tk.border}` }}>
-        <div className="flex items-center justify-between mb-4">
-          <span className="text-sm font-semibold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Projects</span>
-          <IconBtn tk={tk} title="Close" onClick={onClose}><X size={16} /></IconBtn>
-        </div>
-        <div className="space-y-1 mb-4">
-          {projects.length === 0 && <div className="text-xs" style={{ color: tk.textFaint }}>No projects yet.</div>}
-          {projects.map((p) => {
-            const count = tasks.filter((t) => t.projectId === p.id).length;
-            const editing = editingId === p.id;
-            return (
-              <div key={p.id} className="group flex items-center gap-1.5 rounded-lg px-2 py-1.5" style={{ background: tk.surfaceAlt }}>
-                {editing ? (
-                  <input value={editValue} onChange={(e) => setEditValue(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === "Enter" && editValue.trim()) { onRename(p.id, editValue.trim()); setEditingId(null); } if (e.key === "Escape") setEditingId(null); }}
-                    autoFocus className="flex-1 text-sm bg-transparent outline-none" style={{ color: tk.text }} />
-                ) : (
-                  <button onClick={() => onSelect(p.id)} className="flex-1 text-left text-sm truncate" style={{ color: tk.text }}>{p.name}</button>
-                )}
-                <span className="text-[10px]" style={{ color: tk.textFaint }}>{count}</span>
-                <button onClick={() => { setEditingId(p.id); setEditValue(p.name); }} className="opacity-0 group-hover:opacity-100"><Pencil size={12} style={{ color: tk.textFaint }} /></button>
-                <button onClick={() => onDelete(p.id)} className="opacity-0 group-hover:opacity-100"><Trash2 size={12} style={{ color: "#FB7185" }} /></button>
-              </div>
-            );
-          })}
-        </div>
-        <div className="flex items-center gap-2">
-          <input value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()}
-            placeholder="New project name…" className="flex-1 text-sm rounded-lg px-3 py-1.5 outline-none" style={{ background: tk.surfaceAlt, color: tk.text, border: `1px solid ${tk.border}` }} />
-          <button onClick={submit} className="px-2.5 py-1.5 rounded-lg text-white" style={{ background: accent }}><Plus size={14} /></button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------------- */
-/* Project tree                                                            */
-/* ---------------------------------------------------------------------- */
-
-function TreeNode({ task, tasks, tk, accent, onOpen, onAddChild, onDelete, onReparent, onMove, isRoot, isFirst, isLast }) {
-  const [dragOver, setDragOver] = useState(false);
-  const children = tasks.filter((t) => t.parentTaskId === task.id).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const done = task.status === "done";
-  const descendants = getDescendants(tasks, task.id);
-  const pct = descendants.length > 0 ? Math.round((descendants.filter((d) => d.status === "done").length / descendants.length) * 100) : null;
-
-  const handleDrop = (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragOver(false);
-    const draggedId = e.dataTransfer.getData("text/plain");
-    if (!draggedId || draggedId === task.id) return;
-    if (isDescendantOf(tasks, draggedId, task.id)) return;
-    onReparent(draggedId, task.id);
-  };
-
-  return (
-    <div className="mb-2">
-      <div className="group relative flex items-center gap-2 rounded-lg cursor-pointer transition-shadow"
-        draggable
-        onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", task.id); }}
-        onDragOver={(e) => { e.preventDefault(); e.stopPropagation(); setDragOver(true); }}
-        onDragLeave={() => setDragOver(false)}
-        onDrop={handleDrop}
-        style={{
-          background: dragOver ? `${accent}1A` : isRoot ? tk.surfaceAlt : tk.surface,
-          border: `1px solid ${dragOver ? accent : tk.border}`,
-          borderLeft: `${isRoot ? 4 : 3}px solid ${PRIORITY_MAP[task.priority].color}`,
-          boxShadow: isRoot ? tk.shadow : "none",
-          padding: isRoot ? "10px 14px" : "6px 12px",
-          opacity: done ? 0.6 : 1,
-        }}
-        onClick={() => onOpen(task)}>
-        <GripVertical size={13} style={{ color: tk.textFaint }} className="opacity-0 group-hover:opacity-100 shrink-0 cursor-grab" />
-        {isRoot ? <Flag size={13} style={{ color: accent }} className="shrink-0" /> : <CornerDownRight size={12} style={{ color: tk.textFaint }} className="shrink-0" />}
-        <span className={isRoot ? "text-[15px] font-semibold flex-1 truncate" : "text-sm flex-1 truncate"} style={{ color: tk.text, textDecoration: done ? "line-through" : "none" }}>{task.title}</span>
-        {pct !== null && <span className="text-[11px] font-semibold shrink-0" style={{ color: pct === 100 ? "#2DD4BF" : tk.textFaint }}>{pct}%</span>}
-        <Pill color={STATUS_MAP[task.status].color} tk={tk}>{STATUS_MAP[task.status].label}</Pill>
-        <button onClick={(e) => { e.stopPropagation(); onMove(task.id, -1); }} disabled={isFirst} className="opacity-0 group-hover:opacity-100 shrink-0 disabled:opacity-0" title="Move up">
-          <ArrowUp size={13} style={{ color: tk.textFaint }} />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); onMove(task.id, 1); }} disabled={isLast} className="opacity-0 group-hover:opacity-100 shrink-0 disabled:opacity-0" title="Move down">
-          <ArrowDown size={13} style={{ color: tk.textFaint }} />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); onAddChild(task.id); }} className="opacity-0 group-hover:opacity-100 shrink-0" title="Add sub-task">
-          <Plus size={13} style={{ color: tk.textFaint }} />
-        </button>
-        <button onClick={(e) => { e.stopPropagation(); onDelete(task.id); }} className="opacity-0 group-hover:opacity-100 shrink-0" title="Remove from project">
-          <Trash2 size={13} style={{ color: "#FB7185" }} />
-        </button>
-        <div className="hidden md:block absolute left-0 top-full mt-1 z-20 w-56 p-2.5 rounded-lg text-xs opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity"
-          style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow, color: tk.textMuted }}>
-          <div style={{ color: tk.text }} className="font-medium mb-1">{task.title}</div>
-          {task.description && <div className="mb-1">{task.description}</div>}
-          {task.dueDate && <div style={{ fontFamily: "IBM Plex Mono, monospace" }}>{fmtDate(task.dueDate)}</div>}
-        </div>
-      </div>
-      {children.length > 0 && (
-        <div className="ml-5 pl-4 mt-2" style={{ borderLeft: `2px solid ${tk.border}` }}>
-          {children.map((c, i) => <TreeNode key={c.id} task={c} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={onAddChild} onDelete={onDelete} onReparent={onReparent} onMove={onMove} isRoot={false} isFirst={i === 0} isLast={i === children.length - 1} />)}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function ProjectView({ project, tasks, tk, accent, onOpen, onAddTask, onRenameProject, onDeleteProject, onDeleteTask, onReparentTask, onMoveTask, onClose, orientation, setOrientation }) {
-  const [editing, setEditing] = useState(false);
-  const [nameValue, setNameValue] = useState(project.name);
-  const [scale, setScale] = useState(1);
-  const [rootDragOver, setRootDragOver] = useState(false);
-  const outerRef = useRef(null);
-  const innerRef = useRef(null);
-  const roots = tasks.filter((t) => t.projectId === project.id && !t.parentTaskId).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const allProjectTasks = tasks.filter((t) => t.projectId === project.id);
-  const projectPct = allProjectTasks.length > 0 ? Math.round((allProjectTasks.filter((t) => t.status === "done").length / allProjectTasks.length) * 100) : null;
-
-  useEffect(() => {
-    if (orientation !== "horizontal") { setScale(1); return; }
-    const recompute = () => {
-      if (!outerRef.current || !innerRef.current) return;
-      const outerW = outerRef.current.clientWidth;
-      const innerW = innerRef.current.scrollWidth;
-      setScale(innerW > outerW && innerW > 0 ? Math.max(0.5, outerW / innerW) : 1);
-    };
-    recompute();
-    const ro = new ResizeObserver(recompute);
-    if (outerRef.current) ro.observe(outerRef.current);
-    window.addEventListener("resize", recompute);
-    return () => { ro.disconnect(); window.removeEventListener("resize", recompute); };
-  }, [orientation, roots.length, tasks]);
-
-  const naturalHeight = innerRef.current?.offsetHeight;
-
-  const handleRootDrop = (e) => {
-    e.preventDefault();
-    setRootDragOver(false);
-    const draggedId = e.dataTransfer.getData("text/plain");
-    if (!draggedId) return;
-    onReparentTask(draggedId, null);
-  };
-
-  return (
-    <div className="rounded-2xl p-4" style={{ background: tk.surface, border: `1px solid ${tk.border}` }}>
-      <div className="flex items-center justify-between mb-5 flex-wrap gap-2">
-        <div className="flex items-center gap-2 flex-wrap">
-          <IconBtn tk={tk} title="Back" onClick={onClose}><ChevronLeft size={16} /></IconBtn>
-          {editing ? (
-            <input value={nameValue} onChange={(e) => setNameValue(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { onRenameProject(project.id, nameValue.trim() || project.name); setEditing(false); } }}
-              onBlur={() => { onRenameProject(project.id, nameValue.trim() || project.name); setEditing(false); }}
-              autoFocus className="text-lg font-bold bg-transparent outline-none" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }} />
-          ) : (
-            <button onClick={() => setEditing(true)} className="flex items-center gap-1.5">
-              <span className="text-lg font-bold" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>{project.name}</span>
-              <Pencil size={13} style={{ color: tk.textFaint }} />
-            </button>
-          )}
-          {projectPct !== null && (
-            <span className="text-xs font-semibold px-2 py-1 rounded-full" style={{ background: projectPct === 100 ? "#2DD4BF1A" : `${accent}1A`, color: projectPct === 100 ? "#2DD4BF" : accent }}>
-              {projectPct}% complete
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="flex gap-1 rounded-lg p-1" style={{ background: tk.surfaceAlt }}>
-            <button onClick={() => setOrientation("vertical")} className="text-xs px-2.5 py-1 rounded-lg font-medium" style={{ background: orientation === "vertical" ? accent : "transparent", color: orientation === "vertical" ? "#fff" : tk.textMuted }}>Vertical</button>
-            <button onClick={() => setOrientation("horizontal")} className="text-xs px-2.5 py-1 rounded-lg font-medium" style={{ background: orientation === "horizontal" ? accent : "transparent", color: orientation === "horizontal" ? "#fff" : tk.textMuted }}>Horizontal</button>
-          </div>
-          <button onClick={() => onAddTask(project.id, null)} className="flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg font-semibold text-white" style={{ background: accent }}>
-            <Plus size={13} /> Add task
-          </button>
-          <IconBtn tk={tk} title="Delete project" onClick={() => onDeleteProject(project.id)}><Trash2 size={16} style={{ color: "#FB7185" }} /></IconBtn>
-        </div>
-      </div>
-
-      {roots.length === 0 ? (
-        <div className="text-center py-14 rounded-xl" style={{ border: `1px dashed ${tk.border}`, color: tk.textFaint }}>
-          <div className="text-sm mb-3">No tasks in this project yet.</div>
-          <button onClick={() => onAddTask(project.id, null)} className="text-xs px-3 py-1.5 rounded-lg font-medium" style={{ background: tk.surfaceAlt, color: tk.text }}>
-            + Add the first task
-          </button>
-        </div>
-      ) : orientation === "horizontal" ? (
-        <div ref={outerRef} style={{ overflow: "hidden", height: scale < 1 && naturalHeight ? naturalHeight * scale : "auto" }}
-          onDragOver={(e) => { e.preventDefault(); setRootDragOver(true); }} onDragLeave={() => setRootDragOver(false)} onDrop={handleRootDrop}>
-          <div ref={innerRef} className="flex gap-4 items-start" style={{ transform: `scale(${scale})`, transformOrigin: "top left", width: scale < 1 ? `${100 / scale}%` : "auto" }}>
-            {roots.map((t, i) => (
-              <div key={t.id} style={{ minWidth: 220, flex: "0 0 auto" }}>
-                <TreeNode task={t} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={(pid) => onAddTask(project.id, pid)} onDelete={onDeleteTask} onReparent={onReparentTask} onMove={onMoveTask} isRoot isFirst={i === 0} isLast={i === roots.length - 1} />
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <div onDragOver={(e) => { e.preventDefault(); setRootDragOver(true); }} onDragLeave={() => setRootDragOver(false)} onDrop={handleRootDrop}
-          style={{ background: rootDragOver ? `${accent}0D` : "transparent", borderRadius: 8 }}>
-          {roots.map((t, i) => <TreeNode key={t.id} task={t} tasks={tasks} tk={tk} accent={accent} onOpen={onOpen} onAddChild={(pid) => onAddTask(project.id, pid)} onDelete={onDeleteTask} onReparent={onReparentTask} onMove={onMoveTask} isRoot isFirst={i === 0} isLast={i === roots.length - 1} />)}
-        </div>
-      )}
-      <div className="text-[11px] mt-3" style={{ color: tk.textFaint }}>Tip: drag a task card onto another to make it a sub-task, or drop it on empty space to make it top-level.</div>
-    </div>
-  );
-}
-
-/* ---------------------------------------------------------------------- */
-/* Main App                                                                  */
-/* ---------------------------------------------------------------------- */
-
-export default function TaskManagerApp() {
-  const [theme, setTheme] = useState("light");
-  const [settings, setSettings] = useState({ accentColor: "#5B5BD6", bgImage: null });
-  const [tasks, setTasks] = useState([]);
-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
-  const [projects, setProjects] = useState([]);
-  const [activeProjectId, setActiveProjectId] = useState(null);
-  const [orientation, setOrientation] = useState("horizontal");
-  const [projectsOpen, setProjectsOpen] = useState(false);
-  const [loaded, setLoaded] = useState(false);
-  const [view, setView] = useState("dashboard");
-  const [search, setSearch] = useState("");
-  const [filters, setFilters] = useState({ statuses: [], priorities: [], categories: [], tag: "" });
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const [modalTask, setModalTask] = useState(null);
-  const [toast, setToast] = useState(null);
-  const [calFocus, setCalFocus] = useState(new Date());
-  const [calMode, setCalMode] = useState("month");
-  const [sortKey, setSortKey] = useState("dueDate");
-  const [reminderOpen, setReminderOpen] = useState(false);
-  const [customizeOpen, setCustomizeOpen] = useState(false);
-  const fileImportRef = useRef(null);
-  const tk = useThemeTokens(theme);
-  const accent = settings.accentColor || "#5B5BD6";
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("taskflow-state");
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        const rawTasks = parsed.tasks?.length ? parsed.tasks : seedTasks();
-        setTasks(rawTasks.map(normalizeTask));
-        setCategories(mergeCategories(parsed.categories, DEFAULT_CATEGORIES));
-        setProjects(parsed.projects || []);
-        setTheme(parsed.theme || "light");
-        setSettings(parsed.settings || { accentColor: "#5B5BD6", bgImage: null });
-      } else setTasks(seedTasks().map(normalizeTask));
-    } catch { setTasks(seedTasks().map(normalizeTask)); } finally { setLoaded(true); }
-  }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    const t = setTimeout(() => {
-      try { localStorage.setItem("taskflow-state", JSON.stringify({ tasks, categories, projects, theme, settings })); } catch { /* ignore */ }
-    }, 400);
-    return () => clearTimeout(t);
-  }, [tasks, categories, projects, theme, settings, loaded]);
-
-  const showToast = (msg) => { setToast(msg); setTimeout(() => setToast(null), 1800); };
-  const allTags = useMemo(() => [...new Set(tasks.flatMap((t) => t.tags))], [tasks]);
-  const taskMap = useMemo(() => Object.fromEntries(tasks.map((t) => [t.id, t])), [tasks]);
-
-  const filtered = useMemo(() => {
-    let list = tasks.filter((t) => {
-      if (search && !`${t.title} ${t.description}`.toLowerCase().includes(search.toLowerCase())) return false;
-      if (filters.statuses.length > 0 && !filters.statuses.includes(t.status)) return false;
-      if (filters.priorities.length > 0 && !filters.priorities.includes(t.priority)) return false;
-      if (filters.categories.length > 0 && !filters.categories.includes(t.category)) return false;
-      if (filters.tag && !t.tags.includes(filters.tag)) return false;
-      return true;
-    });
-    list = [...list].sort((a, b) => {
-      if (sortKey === "dueDate") return (a.dueDate ? new Date(a.dueDate) : Infinity) - (b.dueDate ? new Date(b.dueDate) : Infinity);
-      if (sortKey === "priority") return PRIORITIES.findIndex((p) => p.key === b.priority) - PRIORITIES.findIndex((p) => p.key === a.priority);
-      if (sortKey === "title") return a.title.localeCompare(b.title);
-      if (sortKey === "status") return a.status.localeCompare(b.status);
-      if (sortKey === "category") return (a.category || "").localeCompare(b.category || "");
-      return 0;
-    });
-    return list;
-  }, [tasks, search, filters, sortKey]);
-
-  const stats = useMemo(() => ({
-    todo: tasks.filter((t) => t.status === "todo").length,
-    waiting: tasks.filter((t) => t.status === "waiting").length,
-    inprogress: tasks.filter((t) => t.status === "inprogress").length,
-    done: tasks.filter((t) => t.status === "done").length,
-    overdue: tasks.filter((t) => isOverdue(t)).length,
-  }), [tasks]);
-
-  const reminders = useMemo(() => tasks.filter((t) => dueSoon(t) || isOverdue(t)), [tasks]);
-
-  const openNew = (defaults = {}) => setModalTask(emptyTask(defaults));
-  const openEdit = (t) => setModalTask(t);
-
-  const nextDueDate = (dueDate, freq) => {
-    const d = new Date(dueDate);
-    if (freq === "daily") d.setDate(d.getDate() + 1);
-    if (freq === "weekly") d.setDate(d.getDate() + 7);
-    if (freq === "monthly") d.setMonth(d.getMonth() + 1);
-    return d.toISOString();
-  };
-
-  const saveTask = (form) => {
-    setTasks((prev) => {
-      const exists = prev.some((t) => t.id === form.id);
-      let next = exists ? prev.map((t) => (t.id === form.id ? form : t)) : [...prev, form];
-      if (exists && form.status === "done" && form.recurring && form.dueDate) {
-        const prevTask = prev.find((t) => t.id === form.id);
-        if (prevTask.status !== "done") {
-          next = [...next, emptyTask({
-            title: form.title, description: form.description, priority: form.priority,
-            category: form.category, tags: form.tags, assignee: form.assignee,
-            recurring: form.recurring, dueDate: nextDueDate(form.dueDate, form.recurring.frequency),
-          })];
-        }
-      }
-      return next;
-    });
-    setModalTask(null);
-    showToast(tasks.some((t) => t.id === form.id) ? "Task updated" : "Task created");
-  };
-
-  const deleteTask = (id) => { setTasks((prev) => prev.filter((t) => t.id !== id)); setModalTask(null); showToast("Task deleted"); };
-  const duplicateTask = (form) => {
-    const copy = { ...form, id: uid(), title: `${form.title} (copy)`, status: "todo", createdAt: new Date().toISOString(), completedAt: null };
-    setTasks((prev) => [...prev, copy]); setModalTask(null); showToast("Task duplicated");
-  };
-  const moveTask = (id, status) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, status, completedAt: status === "done" ? new Date().toISOString() : null } : t));
-  const addTime = (taskId, minutes) => { setTasks((prev) => prev.map((t) => t.id === taskId ? { ...t, timeSpent: (t.timeSpent || 0) + minutes } : t)); showToast(`+${minutes} min logged`); };
-  const rescheduleTask = (id, newIso) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, dueDate: newIso } : t));
-
-  const createProject = (name) => { const p = { id: uid(), name, createdAt: new Date().toISOString() }; setProjects((prev) => [...prev, p]); showToast("Project created"); };
-  const renameProject = (id, name) => setProjects((prev) => prev.map((p) => p.id === id ? { ...p, name } : p));
-  const deleteProject = (id) => {
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-    setTasks((prev) => prev.map((t) => t.projectId === id ? { ...t, projectId: null, parentTaskId: null } : t));
-    if (activeProjectId === id) { setActiveProjectId(null); setView("dashboard"); }
-    showToast("Project deleted");
-  };
-  const addTaskInProject = (projectId, parentTaskId) => openNew({ projectId, parentTaskId });
-  const openProject = (id) => { setActiveProjectId(id); setView("project"); setProjectsOpen(false); };
-  const reparentTask = (id, newParentId) => setTasks((prev) => prev.map((t) => t.id === id ? { ...t, parentTaskId: newParentId } : t));
-  const moveSiblingTask = (id, dir) => {
-    setTasks((prev) => {
-      const task = prev.find((t) => t.id === id);
-      if (!task) return prev;
-      const siblings = prev.filter((t) => t.parentTaskId === task.parentTaskId && t.projectId === task.projectId).sort((a, b) => (a.order || 0) - (b.order || 0));
-      const idx = siblings.findIndex((t) => t.id === id);
-      const swapIdx = idx + dir;
-      if (swapIdx < 0 || swapIdx >= siblings.length) return prev;
-      const other = siblings[swapIdx];
-      return prev.map((t) => t.id === task.id ? { ...t, order: other.order } : t.id === other.id ? { ...t, order: task.order } : t);
-    });
-  };
-  const deleteProjectTask = (id) => {
-    setTasks((prev) => {
-      const target = prev.find((t) => t.id === id);
-      if (!target) return prev;
-      return prev.filter((t) => t.id !== id).map((t) => t.parentTaskId === id ? { ...t, parentTaskId: target.parentTaskId } : t);
-    });
-    showToast("Task removed");
-  };
-
-  const exportJSON = () => {
-    const blob = new Blob([JSON.stringify({ tasks, categories }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "taskflow-export.json"; a.click();
-    URL.revokeObjectURL(url); showToast("Exported JSON");
-  };
-
-  const importJSON = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(reader.result);
-        if (parsed.tasks) setTasks((prev) => [...prev, ...parsed.tasks.map((t) => ({ ...t, id: uid() }))]);
-        if (parsed.categories) setCategories((prev) => [...prev, ...parsed.categories.filter((c) => !prev.some((p) => p.name === c.name))]);
-        showToast("Imported successfully");
-      } catch { showToast("Import failed — invalid file"); }
-    };
-    reader.readAsText(file); e.target.value = "";
-  };
-
-  const views = [
-    { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={15} /> },
-    { key: "board", label: "Board", icon: <LayoutGrid size={15} /> },
-    { key: "list", label: "List", icon: <ListIcon size={15} /> },
-    { key: "calendar", label: "Calendar", icon: <CalendarIcon size={15} /> },
-  ];
-
-  if (!loaded) return <div style={{ background: tk.bg, height: "100vh" }}><style>{FONTS}</style></div>;
-
-  const outerStyle = settings.bgImage
-    ? { backgroundImage: `linear-gradient(${tk.bg}D9, ${tk.bg}D9), url(${settings.bgImage})`, backgroundSize: "cover", backgroundAttachment: "fixed", backgroundPosition: "center", minHeight: "100vh", fontFamily: "Inter, sans-serif" }
-    : { background: tk.bg, minHeight: "100vh", fontFamily: "Inter, sans-serif" };
-
-  return (
-    <div style={outerStyle}>
-      <style>{FONTS}{`
-        @keyframes fadein { from { opacity:0; transform: translate(-50%, 8px);} to { opacity:1; transform: translate(-50%,0);} }
-        * { box-sizing: border-box; }
-        input::placeholder, textarea::placeholder { color: ${tk.textFaint}; }
-        ::-webkit-scrollbar { width: 8px; height: 8px; }
-        ::-webkit-scrollbar-thumb { background: ${tk.border}; border-radius: 8px; }
-      `}</style>
-
-      <div className="sticky top-0 z-40 px-4 md:px-6 py-3" style={{ background: tk.bg + "EE", backdropFilter: "blur(8px)", borderBottom: `1px solid ${tk.border}` }}>
-        <div className="flex items-center gap-3 max-w-6xl mx-auto">
-          <div className="flex items-center gap-2 mr-1">
-            <div className="w-7 h-7 rounded-lg flex items-center justify-center text-white font-bold text-xs" style={{ background: accent, fontFamily: "Sora, sans-serif" }}>T</div>
-            <span className="text-sm font-bold hidden sm:block" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Taskflow</span>
-          </div>
-
-          <div className="flex items-center gap-1 rounded-xl p-1 overflow-x-auto" style={{ background: tk.surfaceAlt }}>
-            {views.map((v) => (
-              <button key={v.key} onClick={() => setView(v.key)} className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition"
-                style={{ background: view === v.key ? tk.surface : "transparent", color: view === v.key ? tk.text : tk.textMuted, boxShadow: view === v.key ? tk.shadow : "none" }}>
-                {v.icon} <span className="hidden md:inline">{v.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 flex items-center gap-2 rounded-xl px-3 py-1.5 max-w-xs" style={{ background: tk.surfaceAlt }}>
-            <Search size={14} style={{ color: tk.textFaint }} />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search tasks…" className="bg-transparent text-xs outline-none flex-1" style={{ color: tk.text }} />
-          </div>
-
-          <div className="ml-auto flex items-center gap-1">
-            <IconBtn tk={tk} title="Projects" onClick={() => setProjectsOpen(true)} active={projectsOpen || view === "project"}><Layers size={16} /></IconBtn>
-            {view !== "dashboard" && view !== "project" && (
-              <IconBtn tk={tk} title="Filters" onClick={() => setFiltersOpen(true)} active={!!(filters.statuses.length > 0 || filters.priorities.length > 0 || filters.categories.length > 0 || filters.tag)}>
-                <Filter size={16} />
-              </IconBtn>
-            )}
-            <div className="relative">
-              <IconBtn tk={tk} title="Customize" onClick={() => setCustomizeOpen((o) => !o)} active={customizeOpen}><Palette size={16} /></IconBtn>
-              {customizeOpen && <CustomizePopover tk={tk} settings={settings} setSettings={setSettings} onClose={() => setCustomizeOpen(false)} />}
-            </div>
-            <div className="relative">
-              <IconBtn tk={tk} title="Reminders" onClick={() => setReminderOpen((o) => !o)} active={reminderOpen}><Bell size={16} /></IconBtn>
-              {reminders.length > 0 && <span className="absolute top-1 right-1 w-3.5 h-3.5 rounded-full text-[9px] flex items-center justify-center text-white font-bold" style={{ background: "#FB7185" }}>{reminders.length}</span>}
-              {reminderOpen && (
-                <div className="absolute right-0 mt-2 w-72 rounded-xl overflow-hidden z-50" style={{ background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
-                  <div className="px-3 py-2 text-xs font-semibold" style={{ borderBottom: `1px solid ${tk.border}`, color: tk.text }}>Upcoming & overdue</div>
-                  {reminders.length === 0 && <div className="px-3 py-4 text-xs text-center" style={{ color: tk.textFaint }}>Nothing due soon 🎉</div>}
-                  {reminders.map((t) => (
-                    <div key={t.id} onClick={() => { openEdit(t); setReminderOpen(false); }} className="px-3 py-2 text-xs cursor-pointer flex items-center gap-2" style={{ borderBottom: `1px solid ${tk.border}` }}
-                      onMouseEnter={(e) => e.currentTarget.style.background = tk.hoverBg} onMouseLeave={(e) => e.currentTarget.style.background = "transparent"}>
-                      <AlertTriangle size={12} style={{ color: isOverdue(t) ? "#FB7185" : "#F5A524" }} />
-                      <span className="flex-1 truncate" style={{ color: tk.text }}>{t.title}</span>
-                      <span style={{ color: tk.textFaint, fontFamily: "IBM Plex Mono, monospace" }}>{fmtDate(t.dueDate)}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-            <IconBtn tk={tk} title="Export JSON" onClick={exportJSON}><Download size={16} /></IconBtn>
-            <IconBtn tk={tk} title="Import JSON" onClick={() => fileImportRef.current?.click()}><Upload size={16} /></IconBtn>
-            <input ref={fileImportRef} type="file" accept="application/json" className="hidden" onChange={importJSON} />
-            <IconBtn tk={tk} title="Toggle theme" onClick={() => setTheme((t) => (t === "light" ? "dark" : "light"))}>{theme === "light" ? <Moon size={16} /> : <Sun size={16} />}</IconBtn>
-            <button onClick={() => openNew()} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white" style={{ background: accent }}>
-              <Plus size={14} /> <span className="hidden sm:inline">New task</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div className={`mx-auto px-4 md:px-6 py-5 ${view === "project" ? "max-w-[1600px]" : "max-w-6xl"}`}>
-        {view === "dashboard" && (
-          <div className="space-y-5">
-            <div className="flex flex-wrap gap-3">
-              <StatCard label="To do" value={stats.todo} color="#9CA3AF" icon={<Circle size={16} />} tk={tk} />
-              <StatCard label="Waiting" value={stats.waiting} color="#A78BFA" icon={<Timer size={16} />} tk={tk} />
-              <StatCard label="In progress" value={stats.inprogress} color={accent} icon={<Clock size={16} />} tk={tk} />
-              <StatCard label="Completed" value={stats.done} color="#2DD4BF" icon={<CheckCircle2 size={16} />} tk={tk} />
-              <StatCard label="Overdue" value={stats.overdue} color="#FB7185" icon={<AlertTriangle size={16} />} tk={tk} />
-            </div>
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              <div className="lg:col-span-2"><MomentumRing tasks={tasks} tk={tk} accent={accent} /></div>
-              <Pomodoro tk={tk} tasks={tasks} onAddTime={addTime} accent={accent} />
-            </div>
-            <div>
-              <div className="text-sm font-semibold mb-2" style={{ color: tk.text, fontFamily: "Sora, sans-serif" }}>Upcoming</div>
-              <ListView tasks={filtered.filter((t) => t.status !== "done").slice(0, 6)} tk={tk} onOpen={openEdit} categories={categories} sortKey={sortKey} setSortKey={setSortKey} />
-            </div>
-          </div>
-        )}
-
-        {view === "board" && <BoardView tasks={filtered} tk={tk} onOpen={openEdit} onMove={moveTask} categories={categories} taskMap={taskMap} />}
-        {view === "list" && <ListView tasks={filtered} tk={tk} onOpen={openEdit} categories={categories} sortKey={sortKey} setSortKey={setSortKey} />}
-        {view === "calendar" && (
-          <CalendarView tasks={filtered} tk={tk} onOpen={openEdit} focusDate={calFocus} setFocusDate={setCalFocus} mode={calMode} setMode={setCalMode}
-            onCreateOnDate={(d) => openNew({ dueDate: d.toISOString() })} onReschedule={rescheduleTask} accent={accent} />
-        )}
-        {view === "project" && activeProjectId && projects.some((p) => p.id === activeProjectId) && (
-          <ProjectView project={projects.find((p) => p.id === activeProjectId)} tasks={tasks} tk={tk} accent={accent}
-            onOpen={openEdit} onAddTask={addTaskInProject} onRenameProject={renameProject} onDeleteProject={deleteProject}
-            onDeleteTask={deleteProjectTask} onReparentTask={reparentTask} onMoveTask={moveSiblingTask}
-            onClose={() => setView("dashboard")} orientation={orientation} setOrientation={setOrientation} />
-        )}
-      </div>
-
-      <FilterSidebar tk={tk} open={filtersOpen} onClose={() => setFiltersOpen(false)} filters={filters} setFilters={setFilters} categories={categories} allTags={allTags} accent={accent} />
-      <ProjectsSidebar tk={tk} open={projectsOpen} onClose={() => setProjectsOpen(false)} projects={projects} tasks={tasks}
-        onSelect={openProject} onCreate={createProject} onRename={renameProject} onDelete={deleteProject} accent={accent} />
-
-      {modalTask && (
-        <TaskModal task={modalTask} tk={tk} categories={categories} allTasks={tasks} projects={projects} onClose={() => setModalTask(null)} onSave={saveTask} onDelete={deleteTask} onDuplicate={duplicateTask} accent={accent} />
-      )}
-      <Toast toast={toast} tk={tk} />
-    </div>
-  );
-}
