@@ -52,7 +52,7 @@ function normalizeCategory(name) {
   return CATEGORY_NAMES.has(name) ? name : "Other";
 }
 
-const PARTNERS = ["ALTA", "Naturlend", "Omega", "ABC", "Elit", "Other"];
+const PARTNERS = ["ALTA", "Naturlend", "Omega", "ABC", "Elit", "Other", "ALL"];
 const EMPTY_FILTERS = { statuses: [], priorities: [], categories: [], partners: [], tag: "", title: "", due: "" };
 
 const RECUR_OPTIONS = [
@@ -191,11 +191,17 @@ function weekStats(tasks, monday, now) {
   return { planned, ok, future, pct: planned > 0 && !future ? Math.round((ok / planned) * 100) : null };
 }
 
-/* ---- "Done" marker (highlighter) ---- */
-function doneBg(tk) { return `rgba(34, 197, 94, ${tk.isDark ? 0.38 : 0.42})`; }
-function doneMark(tk) {
+/* ---- Status marker (highlighter): Done = green, Waiting = orange ---- */
+function markBg(tk, status) {
+  if (status === "done") return `rgba(34, 197, 94, ${tk.isDark ? 0.38 : 0.42})`;
+  if (status === "waiting") return `rgba(249, 115, 22, ${tk.isDark ? 0.45 : 0.40})`;
+  return null;
+}
+function statusMark(tk, status) {
+  const bg = markBg(tk, status);
+  if (!bg) return {};
   return {
-    background: `linear-gradient(transparent 15%, ${doneBg(tk)} 15%, ${doneBg(tk)} 92%, transparent 92%)`,
+    background: `linear-gradient(transparent 15%, ${bg} 15%, ${bg} 92%, transparent 92%)`,
     borderRadius: 3, padding: "0 4px", WebkitBoxDecorationBreak: "clone", boxDecorationBreak: "clone",
   };
 }
@@ -392,7 +398,7 @@ function TaskCard({ task, tk, onOpen, onDragStart, categories, taskMap, onToggle
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-start gap-2 min-w-0 flex-1">
           {onToggleDone && <span className="mt-0.5"><DoneBox done={done} onToggle={() => onToggleDone(task.id)} tk={tk} /></span>}
-          <div className="text-sm font-medium leading-snug min-w-0"><span style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span></div>
+          <div className="text-sm font-medium leading-snug min-w-0"><span style={{ color: tk.text, ...statusMark(tk, task.status) }}>{task.title}</span></div>
         </div>
         <GripVertical size={14} style={{ color: tk.textFaint }} className="opacity-0 group-hover:opacity-100 shrink-0 mt-0.5" />
       </div>
@@ -571,7 +577,7 @@ function ListView({ tasks, tk, onOpen, categories, sortKey, setSortKey, filters,
               <div className="flex items-center gap-2 pr-2 min-w-0">
                 {onToggleDone && <DoneBox done={done} onToggle={() => onToggleDone(t.id)} tk={tk} />}
                 <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: PRIORITY_MAP[t.priority].color }} />
-                <span className="truncate" style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{t.title}</span>
+                <span className="truncate" style={{ color: tk.text, ...statusMark(tk, t.status) }}>{t.title}</span>
                 {t.recurring && <Repeat size={12} style={{ color: tk.textFaint }} className="shrink-0" />}
               </div>
               <span className="text-xs font-medium" style={{ color: STATUS_MAP[t.status].color }}>{STATUS_MAP[t.status].label}</span>
@@ -716,7 +722,7 @@ function DayTasksModal({ date, tasks, tk, onOpen, onClose, onCreate }) {
           {tasks.map((t) => (
             <div key={t.id} data-task-id={t.id} onClick={() => onOpen(t)} className="rounded-lg p-2.5 cursor-pointer flex items-center gap-2"
               style={{ background: tk.surfaceAlt, borderLeft: `3px solid ${PRIORITY_MAP[t.priority].color}` }}>
-              <span className="flex-1 min-w-0"><span className="text-sm truncate inline-block max-w-full align-bottom" style={{ color: tk.text, ...(t.status === "done" ? doneMark(tk) : {}) }}>{t.title}</span></span>
+              <span className="flex-1 min-w-0"><span className="text-sm truncate inline-block max-w-full align-bottom" style={{ color: tk.text, ...statusMark(tk, t.status) }}>{t.title}</span></span>
               <span className="text-[11px]" style={{ color: tk.textFaint, fontFamily: "IBM Plex Mono, monospace" }}>
                 {new Date(t.dueDate).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}
               </span>
@@ -886,7 +892,7 @@ function MonthGrid({ focusDate, byDate, tk, todayKey, onOpen, onCreateOnDate, on
                   <div key={t.id} data-task-id={t.id} draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", t.id)}
                     onClick={() => onOpen(t)}
                     className="text-[11px] px-1.5 py-1 rounded truncate cursor-grab active:cursor-grabbing"
-                    style={{ background: t.status === "done" ? doneBg(tk) : `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
+                    style={{ background: markBg(tk, t.status) || `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
                     {t.title}
                   </div>
                 ))}
@@ -937,7 +943,7 @@ function HourGrid({ days, byDateHour, tk, todayKey, onOpen, accent, wide, onCrea
                       <div key={t.id} data-task-id={t.id} draggable onDragStart={(e) => { e.stopPropagation(); e.dataTransfer.setData("text/plain", t.id); }}
                         onClick={(e) => { e.stopPropagation(); onOpen(t); }}
                         className="text-[10px] px-1.5 py-0.5 rounded truncate cursor-grab active:cursor-grabbing"
-                        style={{ background: t.status === "done" ? doneBg(tk) : `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
+                        style={{ background: markBg(tk, t.status) || `${PRIORITY_MAP[t.priority].color}22`, color: tk.text }}>
                         {t.title}
                       </div>
                     ) : (
@@ -983,7 +989,7 @@ function ModeToggle({ mode, setMode, tk, accent }) {
 function CompactRow({ task, tk, onOpen, onToggleDone, onDragStart, wide }) {
   const done = task.status === "done";
   const time = task.dueDate ? new Date(task.dueDate).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
-  const titleEl = <span style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span>;
+  const titleEl = <span style={{ color: tk.text, ...statusMark(tk, task.status) }}>{task.title}</span>;
   return (
     <div data-task-id={task.id} draggable={!!onDragStart} onDragStart={onDragStart ? (e) => onDragStart(e, task.id) : undefined}
       onClick={() => onOpen(task)}
@@ -1174,7 +1180,7 @@ function MonthView({ tasks, tk, accent, focusDate, setFocusDate, now, taskMap, o
                           <div key={t.id} data-task-id={t.id} draggable onDragStart={(e) => e.dataTransfer.setData("text/plain", t.id)}
                             onClick={() => onOpen(t)}
                             className="flex items-center gap-1 text-[11px] leading-tight rounded px-1 py-0.5 cursor-pointer"
-                            style={{ background: t.status === "done" ? doneBg(tk) : `${PRIORITY_MAP[t.priority].color}1F`, color: tk.text }}>
+                            style={{ background: markBg(tk, t.status) || `${PRIORITY_MAP[t.priority].color}1F`, color: tk.text }}>
                             <span className="truncate">{t.title}</span>
                           </div>
                         ))}
@@ -1204,10 +1210,10 @@ function ProjectTaskRow({ task, tasks, tk, depth, onOpen, onToggleDone }) {
   return (
     <>
       <div data-task-id={task.id} onClick={() => onOpen(task)} className="flex items-center gap-2 rounded-lg py-1.5 pr-2 cursor-pointer"
-        style={{ paddingLeft: 8 + depth * 16, background: done ? "rgba(34,197,94,0.14)" : "transparent" }}>
+        style={{ paddingLeft: 8 + depth * 16, background: done ? "rgba(34,197,94,0.14)" : task.status === "waiting" ? "rgba(249,115,22,0.16)" : "transparent" }}>
         {depth > 0 && <CornerDownRight size={11} style={{ color: tk.textFaint }} className="shrink-0" />}
         <DoneBox done={done} onToggle={() => onToggleDone(task.id)} tk={tk} size={15} />
-        <span className="flex-1 min-w-0 text-[13px] truncate"><span style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span></span>
+        <span className="flex-1 min-w-0 text-[13px] truncate"><span style={{ color: tk.text, ...statusMark(tk, task.status) }}>{task.title}</span></span>
         <span className="text-[11px] shrink-0" style={{ color: STATUS_MAP[task.status].color }}>{STATUS_MAP[task.status].label}</span>
       </div>
       {kids.map((k) => <ProjectTaskRow key={k.id} task={k} tasks={tasks} tk={tk} depth={depth + 1} onOpen={onOpen} onToggleDone={onToggleDone} />)}
@@ -1304,7 +1310,7 @@ function TaskHoverCard({ task, rect, tk, categories, projects, tasks }) {
   return (
     <div ref={ref} className="rounded-xl p-3 pointer-events-none"
       style={{ position: "fixed", left, top, width: W, maxHeight: vh - 16, overflow: "hidden", zIndex: 300, background: tk.surface, border: `1px solid ${tk.border}`, boxShadow: tk.shadow }}>
-      <div className="text-sm font-semibold mb-1.5 leading-snug" style={{ color: tk.text }}><span style={done ? doneMark(tk) : {}}>{task.title}</span></div>
+      <div className="text-sm font-semibold mb-1.5 leading-snug" style={{ color: tk.text }}><span style={statusMark(tk, task.status)}>{task.title}</span></div>
       {task.description && <div className="text-xs mb-2 whitespace-pre-wrap break-words" style={{ color: tk.textMuted, display: "-webkit-box", WebkitLineClamp: 6, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{task.description}</div>}
       <div className="flex flex-wrap gap-1.5 mb-2">
         <Pill color={STATUS_MAP[task.status].color} tk={tk}>{STATUS_MAP[task.status].label}</Pill>
@@ -1902,7 +1908,6 @@ function ProjectsSidebar({ tk, open, onClose, projects, tasks, onSelect, onCreat
 function TreeNode({ task, tasks, tk, accent, onOpen, onAddChild, onDelete, onReparent, onMove, isRoot, isFirst, isLast }) {
   const [dragOver, setDragOver] = useState(false);
   const children = tasks.filter((t) => t.parentTaskId === task.id).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const done = task.status === "done";
   const descendants = getDescendants(tasks, task.id);
   const pct = descendants.length > 0 ? Math.round((descendants.filter((d) => d.status === "done").length / descendants.length) * 100) : null;
 
@@ -1934,7 +1939,7 @@ function TreeNode({ task, tasks, tk, accent, onOpen, onAddChild, onDelete, onRep
         onClick={() => onOpen(task)}>
         <GripVertical size={13} style={{ color: tk.textFaint }} className="opacity-0 group-hover:opacity-100 shrink-0 cursor-grab" />
         {isRoot ? <Flag size={13} style={{ color: accent }} className="shrink-0" /> : <CornerDownRight size={12} style={{ color: tk.textFaint }} className="shrink-0" />}
-        <span className="flex-1 min-w-0"><span className={(isRoot ? "text-[15px] font-semibold" : "text-sm") + " truncate inline-block max-w-full align-bottom"} style={{ color: tk.text, ...(done ? doneMark(tk) : {}) }}>{task.title}</span></span>
+        <span className="flex-1 min-w-0"><span className={(isRoot ? "text-[15px] font-semibold" : "text-sm") + " truncate inline-block max-w-full align-bottom"} style={{ color: tk.text, ...statusMark(tk, task.status) }}>{task.title}</span></span>
         {pct !== null && <span className="text-[11px] font-semibold shrink-0" style={{ color: pct === 100 ? "#2DD4BF" : tk.textFaint }}>{pct}%</span>}
         <Pill color={STATUS_MAP[task.status].color} tk={tk}>{STATUS_MAP[task.status].label}</Pill>
         <button onClick={(e) => { e.stopPropagation(); onMove(task.id, -1); }} disabled={isFirst} className="opacity-0 group-hover:opacity-100 shrink-0 disabled:opacity-0" title="Move up">
